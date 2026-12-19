@@ -4,12 +4,12 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { App } from '../src/app.ts';
+import { serve } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
 import { CapabilityReference } from '../src/capability-reference.ts';
+import { JsonMessage } from '../src/json-message.ts';
 import { McpGateway } from '../src/mcp-gateway.ts';
 import { McpNode } from '../src/mcp-node.ts';
 import { ReferenceKey } from '../src/reference-key.ts';
-import type { Context } from '../config/context.ts';
 import type { JsonObject, RpcResponse, Tool } from '../src/mcp-types.ts';
 
 const VERSION = '2026-07-28';
@@ -137,35 +137,34 @@ test('the signing key survives instance replacement', async t => {
   assert.deepEqual(await new ReferenceKey(folder).get(), first);
 });
 
-test('the app checks HTTP and MCP headers before the gateway', async t => {
-  const folder = await mkdtemp(join(tmpdir(), 'gateway-app-'));
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  const app = new App({ path: folder });
-  const request = (method: string, params: JsonObject = {}, meta: JsonObject = META) => ({
-    identity: { user: 'alice', email: 'alice@example.test' },
-    request: new Request('https://app.invalid/agent-gateway/', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'MCP-Protocol-Version': VERSION, 'Mcp-Method': method,
-        ...(method === 'tools/call' ? { 'Mcp-Name': String(params.name) } : {}) },
-      body: JSON.stringify({ id: 1, jsonrpc: '2.0', method, params: { ...params, _meta: meta } }),
-    }),
-  } as Context);
+test('the app answers MCP messages on its hub channel, and nothing at its address', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'gateway-root-'));
+  const root = await serve({
+    projects: ['.'], port: 0, identity: { user: 'alice', email: 'alice@example.test' },
+    dataDir, clear: true, freshInstances: true, gracePeriod: 1000,
+  });
+  t.after(async () => {
+    await root.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const send = async (state: string) => {
+    const answer: Response | undefined = await root.send('agent-gateway', state);
+    assert(answer);
+    return answer.json();
+  };
+  const rpc = (method: string, params: JsonObject = {}, meta: JsonObject = META) =>
+    JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: meta } });
 
-  const list = await (await app.handle(request('tools/list'))).json();
+  const list = await send(rpc('tools/list'));
   assert.deepEqual(list.result.tools.map((tool: Tool) => tool.name), ['discover', 'invoke']);
-  const discovered = await (await app.handle(request('tools/call', { name: 'discover', arguments: {} }))).json();
+  const discovered = await send(rpc('tools/call', { name: 'discover', arguments: {} }));
   assert.deepEqual(discovered.result.structuredContent, { servers: [] });
 
-  const mismatch = request('tools/list');
-  mismatch.request.headers.set('Mcp-Method', 'tools/call');
-  const response = await app.handle(mismatch);
-  assert.equal(response.status, 400);
-  assert.equal((await response.json()).error.code, -32020);
+  const unsupported = await send(rpc('tools/list', {}, { ...META, 'io.modelcontextprotocol/protocolVersion': '2020-01-01' }));
+  assert.equal(unsupported.error.code, -32022);
+  assert.equal((await send('{')).error.code, -32700);
+  assert.equal((await send(' '.repeat(JsonMessage.maxBytes + 1))).error.code, -32600);
 
-  const unsupported = await app.handle(request('tools/list', {}, { ...META, 'io.modelcontextprotocol/protocolVersion': '2020-01-01' }));
-  assert.equal((await unsupported.json()).error.code, -32022);
-
-  const crossOrigin = request('tools/list');
-  crossOrigin.request.headers.set('Origin', 'https://untrusted.example.test');
-  assert.equal((await app.handle(crossOrigin)).status, 403);
+  const page = await fetch(new URL('/agent-gateway/', root.origin), { method: 'POST', body: rpc('tools/list') });
+  assert.equal(page.status, 404);
 });

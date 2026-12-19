@@ -1,17 +1,20 @@
-import type { Bootstrap } from '../config/bootstrap.ts';
 import type { Context } from '../config/context.ts';
+import type { HubChannel } from '../config/hub-channel.ts';
 import type { GatewayData } from './gateway-data.ts';
-import type { RpcResponse } from './mcp-types.ts';
+import type { GatewayMessages } from './gateway-messages.ts';
 import { CapabilityReference } from './capability-reference.ts';
-import { JsonBody } from './json-body.ts';
+import { JsonMessage } from './json-message.ts';
 import { McpGateway } from './mcp-gateway.ts';
 import { McpNode } from './mcp-node.ts';
 import { ReferenceKey } from './reference-key.ts';
 
-export class App implements Bootstrap {
+/** MCP over the 'agent-gateway' hub channel: each message is one JSON-RPC request, and the answer its response. */
+export class App implements HubChannel<'agent-gateway'> {
   readonly #gateway: McpGateway;
+  readonly #messages: GatewayMessages;
 
-  constructor(data: GatewayData) {
+  constructor(data: GatewayData, messages: GatewayMessages) {
+    this.#messages = messages;
     const key = new ReferenceKey(data.path);
     // Each MCP server lives in src/mcp-servers/<name>/ and is placed in the tree here.
     const tree = new McpNode({
@@ -31,29 +34,14 @@ export class App implements Bootstrap {
   }
 
   async handle(context: Context): Promise<Response> {
-    const http = context.request;
-    if (http.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
-    const origin = http.headers.get('origin');
-    if (origin !== null && origin !== new URL(http.url).origin) return new Response(null, { status: 403 });
-    if (http.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-      return new Response(null, { status: 415 });
-    }
-    const body = await JsonBody.read(http.body);
-    if (body.status === 'too_large') return new Response(null, { status: 413 });
-    if (body.status !== 'ok') return this.#respond(McpGateway.error(null, -32700, 'Parse error'));
-    const parsed = McpGateway.parse(body.value);
-    if ('response' in parsed) return this.#respond(parsed.response);
-    const rpc = parsed.request;
-    if (http.headers.get('Mcp-Method') !== rpc.method ||
-        http.headers.get('MCP-Protocol-Version') !== McpGateway.protocolVersion ||
-        (rpc.method === 'tools/call' && http.headers.get('Mcp-Name') !== rpc.params.name)) {
-      return this.#respond(McpGateway.error(rpc.id, -32020, 'MCP header mismatch'));
-    }
-    return this.#respond(await this.#gateway.handle(rpc, context.identity.user));
-  }
-
-  #respond(response: RpcResponse): Response {
-    const status = response.error ? (response.error.code === -32601 ? 404 : 400) : 200;
-    return Response.json(response, { status, headers: { 'MCP-Protocol-Version': McpGateway.protocolVersion } });
+    const state = await this.#messages.consume(context);
+    // The channel is the only way in: the app's own address serves nothing.
+    if (state === undefined) return new Response(null, { status: 404 });
+    const message = JsonMessage.parse(state);
+    if (message.status === 'too_large') return Response.json(McpGateway.error(null, -32600, 'Message too large'));
+    if (message.status !== 'ok') return Response.json(McpGateway.error(null, -32700, 'Parse error'));
+    const parsed = McpGateway.parse(message.value);
+    if ('response' in parsed) return Response.json(parsed.response);
+    return Response.json(await this.#gateway.handle(parsed.request, context.identity.user));
   }
 }
