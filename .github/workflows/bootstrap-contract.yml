@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   packages: read
 
 concurrency: bootstrap-contract
@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
+          persist-credentials: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -89,3 +89,12 @@ jobs:
             config/
             src/
             test/
+      - name: Commit generated contract and remove bootstrap workflow
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rm .github/workflows/bootstrap-contract.yml
+          git add package.json pnpm-workspace.yaml pnpm-lock.yaml .npmrc config/ src/ test/
+          git diff --cached --check
+          git -c user.name=Codex -c 'user.email=codex[bot]@users.noreply.github.com' commit -m "Bootstrap agent gateway with cf-infra-app contract"
+          git push origin HEAD:main
