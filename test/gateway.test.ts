@@ -12,6 +12,7 @@ import { McpGateway } from '../src/mcp-gateway.ts';
 import { McpNode } from '../src/mcp-node.ts';
 import { McpServerTree } from '../src/mcp-server-tree.ts';
 import ProjectSteering from '../src/mcp-servers/project-steering/server.ts';
+import ProjectSteeringResearch from '../src/mcp-servers/project-steering-research/server.ts';
 import { ReferenceKey } from '../src/reference-key.ts';
 import type { JsonObject, RpcResponse, Tool } from '../src/mcp-types.ts';
 
@@ -207,6 +208,14 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   assert.equal(read.isError, false);
   assert.deepEqual(read.structuredContent, {
     markdown: await readFile(new URL('../src/mcp-servers/project-steering/overview.md', import.meta.url), 'utf8'),
+  });
+  // Research names project steering as its parent, so it is listed below it.
+  const below = (await call('discover', { parent: steering })).structuredContent.servers;
+  assert.deepEqual(below.map((server: JsonObject) => server.serverInfo), [new ProjectSteeringResearch().info]);
+  const [research] = (await call('discover', { parent: steering, child: below[0]._meta[REF] })).structuredContent.tools;
+  const findings = await call('invoke', { reference: research._meta[REF], arguments: {} });
+  assert.deepEqual(findings.structuredContent, {
+    markdown: await readFile(new URL('../src/mcp-servers/project-steering-research/research.md', import.meta.url), 'utf8'),
   });
 
   const unsupported = await send(rpc('tools/list', {}, { ...META, 'io.modelcontextprotocol/protocolVersion': '2020-01-01' }));

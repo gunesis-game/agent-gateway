@@ -24,9 +24,10 @@ To the consumer the levels look like separate MCP servers. They all run inside t
 - A server's optional `parent` is the `info.name` of the server it sits below; without one it sits directly below the gateway, which is the root. Adding a folder adds the server: nothing else names it. Server names must be unique in the tree, and tool names within a server. A parent that does not exist, or parents that form a cycle, stop the gateway from starting.
 - A server's optional `enrich` adds context that its descendants' tools receive. The context is passed in-process and never returned to the caller.
 
-The gateway has one child server:
+The gateway has one child server, which has one of its own:
 
 - `gunesis-project-steering` (Gunesis Project Steering), in `src/mcp-servers/project-steering/`, below the gateway: the project's documentation, human-readable and steering for AI agents, and the management of its activities. Its read-only `project_overview` tool returns what Gunesis is and the current direction, from [overview.md](src/mcp-servers/project-steering/overview.md).
+  - `gunesis-project-steering-research` (Gunesis Project Steering Research), in `src/mcp-servers/project-steering-research/`: research into the games' tech stack, the latest Godot and C++. Its read-only `project_research` tool returns [research.md](src/mcp-servers/project-steering-research/research.md).
 
 ## Development
 
