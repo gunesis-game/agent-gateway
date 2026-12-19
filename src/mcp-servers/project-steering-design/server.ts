@@ -3,23 +3,24 @@ import type { Implementation, JsonObject, LocalTool, McpServer } from '../../mcp
 
 const DESIGN = new URL('./design.md', import.meta.url);
 
-/** The design of Gunesis in the context of its tech stack research. */
+/** The design of Gunesis in the context of its project analysis. */
 export default class ProjectSteeringDesign implements McpServer {
-  readonly parent = 'gunesis-project-steering-research';
+  readonly parent = 'gunesis-project-steering-analysis';
   readonly info: Implementation = {
     name: 'gunesis-project-steering-design',
     title: 'Gunesis Project Steering Design',
     version: '0.1.0',
-    description: 'The design of Gunesis in the context of its Godot and C++ research. Choose it for design '
-      + 'decisions and design guidance that build on the findings of project research.',
+    description: 'Project design in the context of Gunesis project analysis. Choose it to turn assessed '
+      + 'requirements, constraints and trade-offs into architecture and design decisions.',
   };
-  readonly instructions = 'Read project_research on the parent server and project_design before proposing '
-    + 'design decisions. Distinguish recorded decisions from proposals and ground recommendations in the research.';
+  readonly instructions = 'Read project_analysis on the parent server, then project_design. Ground design '
+    + 'proposals in the analysis findings, explain how choices address the assessed constraints and trade-offs, '
+    + 'and distinguish proposals from recorded decisions. Flag unresolved analysis that prevents a sound decision.';
   readonly tools: readonly LocalTool[] = [{
     tool: {
       name: 'project_design',
       title: 'Project design',
-      description: 'Returns the recorded Gunesis design decisions as Markdown.',
+      description: 'Returns recorded Gunesis architecture and design decisions as Markdown.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

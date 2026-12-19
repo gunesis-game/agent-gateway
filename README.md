@@ -27,8 +27,9 @@ To the consumer the levels look like separate MCP servers. They all run inside t
 The gateway has the following server hierarchy:
 
 - `gunesis-project-steering` (Gunesis Project Steering), in `src/mcp-servers/project-steering/`, below the gateway: the project's documentation, human-readable and steering for AI agents, and the management of its activities. Its read-only `project_overview` tool returns what Gunesis is and the current direction, from [overview.md](src/mcp-servers/project-steering/overview.md).
-  - `gunesis-project-steering-research` (Gunesis Project Steering Research), in `src/mcp-servers/project-steering-research/`: research into the games' tech stack, the latest Godot and C++. Its read-only `project_research` tool returns [research.md](src/mcp-servers/project-steering-research/research.md).
-    - `gunesis-project-steering-design` (Gunesis Project Steering Design), in `src/mcp-servers/project-steering-design/`: project design in the context of research. Its read-only `project_design` tool returns [design.md](src/mcp-servers/project-steering-design/design.md).
+  - `gunesis-project-steering-research` (Gunesis Project Steering Research), in `src/mcp-servers/project-steering-research/`: establishes facts about the games' tech stack, the latest Godot and C++. Its read-only `project_research` tool returns [research.md](src/mcp-servers/project-steering-research/research.md).
+    - `gunesis-project-steering-analysis` (Gunesis Project Steering Analysis), in `src/mcp-servers/project-steering-analysis/`: interprets findings and assesses requirements, constraints, feasibility, alternatives, trade-offs and risks in the context of research. Its read-only `project_analysis` tool returns [analysis.md](src/mcp-servers/project-steering-analysis/analysis.md).
+      - `gunesis-project-steering-design` (Gunesis Project Steering Design), in `src/mcp-servers/project-steering-design/`: turns assessed requirements, constraints and trade-offs into design decisions in the context of analysis. Its read-only `project_design` tool returns [design.md](src/mcp-servers/project-steering-design/design.md).
 
 ## Development
 
