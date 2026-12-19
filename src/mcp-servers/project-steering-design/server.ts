@@ -19,7 +19,7 @@ export default class ProjectSteeringDesign implements McpServer {
     tool: {
       name: 'project_design',
       title: 'Project design',
-      description: 'Returns the recorded Gunesis design decisions in the context of project research, as Markdown.',
+      description: 'Returns the recorded Gunesis design decisions as Markdown.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
