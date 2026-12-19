@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serve } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
@@ -9,6 +9,7 @@ import { CapabilityReference } from '../src/capability-reference.ts';
 import { JsonMessage } from '../src/json-message.ts';
 import { McpGateway } from '../src/mcp-gateway.ts';
 import { McpNode } from '../src/mcp-node.ts';
+import { ProjectSteering } from '../src/mcp-servers/project-steering/project-steering.ts';
 import { ReferenceKey } from '../src/reference-key.ts';
 import type { JsonObject, RpcResponse, Tool } from '../src/mcp-types.ts';
 
@@ -158,7 +159,16 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const list = await send(rpc('tools/list'));
   assert.deepEqual(list.result.tools.map((tool: Tool) => tool.name), ['discover', 'invoke']);
   const discovered = await send(rpc('tools/call', { name: 'discover', arguments: {} }));
-  assert.deepEqual(discovered.result.structuredContent, { servers: [] });
+  assert.deepEqual(discovered.result.structuredContent.servers.map((server: JsonObject) => server.serverInfo), [new ProjectSteering().info]);
+  const call = async (name: string, args: JsonObject) => (await send(rpc('tools/call', { name, arguments: args }))).result;
+  const steering = discovered.result.structuredContent.servers[0]._meta[REF];
+  const [overview] = (await call('discover', { child: steering })).structuredContent.tools;
+  assert.equal(overview.name, 'project_overview');
+  const read = await call('invoke', { reference: overview._meta[REF], arguments: {} });
+  assert.equal(read.isError, false);
+  assert.deepEqual(read.structuredContent, {
+    markdown: await readFile(new URL('../src/mcp-servers/project-steering/overview.md', import.meta.url), 'utf8'),
+  });
 
   const unsupported = await send(rpc('tools/list', {}, { ...META, 'io.modelcontextprotocol/protocolVersion': '2020-01-01' }));
   assert.equal(unsupported.error.code, -32022);

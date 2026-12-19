@@ -24,7 +24,9 @@ To the consumer the levels look like separate MCP servers. They all run inside t
 - `src/app.ts` builds the tree explicitly from `McpNode`s, for example `new McpNode(new MyMcp01(), [new McpNode(new MyMcp02())])`. The gateway is the root. Child server names, and tool names, must be unique within a server.
 - A server's optional `enrich` adds context that its descendants' tools receive. The context is passed in-process and never returned to the caller.
 
-The tree is currently empty.
+The gateway has one child server:
+
+- `gunesis-project-steering` (Gunesis Project Steering), in `src/mcp-servers/project-steering/`: the project's documentation, human-readable and steering for AI agents, and the management of its activities. Its read-only `project_overview` tool returns what Gunesis is and the current direction, from [overview.md](src/mcp-servers/project-steering/overview.md).
 
 ## Development
 

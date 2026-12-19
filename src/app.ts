@@ -6,6 +6,7 @@ import { CapabilityReference } from './capability-reference.ts';
 import { JsonMessage } from './json-message.ts';
 import { McpGateway } from './mcp-gateway.ts';
 import { McpNode } from './mcp-node.ts';
+import { ProjectSteering } from './mcp-servers/project-steering/project-steering.ts';
 import { ReferenceKey } from './reference-key.ts';
 
 /** MCP over the 'agent-gateway' hub channel: each message is one JSON-RPC request, and the answer its response. */
@@ -29,7 +30,7 @@ export class App implements HubChannel<'agent-gateway'> {
         + 'discover with parent set to a server\'s reference to list its own child servers, or with parent and '
         + 'child set to list the child\'s tools. Call invoke with a tool\'s reference and its arguments.',
       tools: [],
-    }, []);
+    }, [new McpNode(new ProjectSteering())]);
     this.#gateway = new McpGateway(tree, new CapabilityReference(() => key.get()));
   }
 
