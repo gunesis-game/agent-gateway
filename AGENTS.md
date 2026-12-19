@@ -48,9 +48,15 @@ This project is an app under the [cf-infra-app](https://github.com/gunesis-game/
 - Pushes, issues, comments and CI checks go through the connected `gunesis-game-owner` account. This is approved.
 - Use only the access the agent's GitHub integration already provides; never copy the operator's personal credentials into files, settings, workflows or other tools.
 
+## MCP server contracts
+
+- Each MCP server owns its Markdown documents. They are part of that server's contract and define the context and guidance at its level in the hierarchy.
+- A server's contract, including its Markdown, server description, instructions and tool descriptions, must not quote, reproduce, paraphrase, summarize or cross-reference content from another MCP server's Markdown. Do not link to another server's Markdown or duplicate its contractual content.
+- The parent-child hierarchy defines how MCP server contexts relate. Express that relationship through the server's `parent` property; keep each server's contractual content independent and scoped to its own responsibility. Agents discover the relevant server and obtain its contract through its tools rather than through references embedded in another server's contract.
+
 ## Documentation rules
 
-- One home per fact: write a rule once and link to it.
+- One home per fact: write a rule once and link to it where permitted. The MCP server contract rules above prohibit cross-references between server contracts.
 - Keep documents under about 40 KB.
 - No history in living documents; Git keeps it.
 - Open questions, defects and follow-up work go in GitHub issues, not in documentation prose.
