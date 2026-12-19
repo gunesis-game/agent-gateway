@@ -13,6 +13,7 @@ import { McpNode } from '../src/mcp-node.ts';
 import { McpServerTree } from '../src/mcp-server-tree.ts';
 import ProjectSteering from '../src/mcp-servers/project-steering/server.ts';
 import ProjectSteeringResearch from '../src/mcp-servers/project-steering-research/server.ts';
+import ProjectSteeringDesign from '../src/mcp-servers/project-steering-design/server.ts';
 import { ReferenceKey } from '../src/reference-key.ts';
 import type { JsonObject, RpcResponse, Tool } from '../src/mcp-types.ts';
 
@@ -216,6 +217,21 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const findings = await call('invoke', { reference: research._meta[REF], arguments: {} });
   assert.deepEqual(findings.structuredContent, {
     markdown: await readFile(new URL('../src/mcp-servers/project-steering-research/research.md', import.meta.url), 'utf8'),
+  });
+
+  // Design is context for research and can only be discovered as its direct child.
+  const researchRef = below[0]._meta[REF];
+  const designs = (await call('discover', { parent: researchRef })).structuredContent.servers;
+  assert.deepEqual(designs.map((server: JsonObject) => server.serverInfo), [new ProjectSteeringDesign().info]);
+  const designRef = designs[0]._meta[REF];
+  assert.equal((await call('discover', { parent: steering, child: designRef })).isError, true);
+  const [design] = (await call('discover', { parent: researchRef, child: designRef })).structuredContent.tools;
+  assert.equal(design.name, 'project_design');
+  assert.equal(design.annotations.readOnlyHint, true);
+  const designRead = await call('invoke', { reference: design._meta[REF], arguments: {} });
+  assert.equal(designRead.isError, false);
+  assert.deepEqual(designRead.structuredContent, {
+    markdown: await readFile(new URL('../src/mcp-servers/project-steering-design/design.md', import.meta.url), 'utf8'),
   });
 
   const unsupported = await send(rpc('tools/list', {}, { ...META, 'io.modelcontextprotocol/protocolVersion': '2020-01-01' }));
