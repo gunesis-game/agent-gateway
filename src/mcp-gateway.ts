@@ -4,12 +4,17 @@ import type { JsonObject, McpRequest, RequestId, RpcResponse, Tool } from './mcp
 
 const PROTOCOL = 'io.modelcontextprotocol/protocolVersion';
 const CAPABILITIES = 'io.modelcontextprotocol/clientCapabilities';
+const SERVER_INFO = 'io.modelcontextprotocol/serverInfo';
 const REFERENCE = 'gunesis-game/agent-gateway/reference';
 const REFERENCE_SCHEMA = { type: 'string', maxLength: CapabilityReference.maxLength };
 const STATIC_TOOLS: Tool[] = [{
   name: 'discover',
-  description: 'Discover MCP tools and servers. Without a reference, lists the top level. To open a discovered server, pass its _meta["gunesis-game/agent-gateway/reference"] as reference. Results contain a standard MCP ListToolsResult.',
-  inputSchema: { type: 'object', properties: { reference: REFERENCE_SCHEMA }, additionalProperties: false },
+  description: 'Without child: lists the child MCP servers of parent, each with its MCP serverInfo (name, title, description) and instructions; omit parent for the servers below the gateway. With child: lists that child server\'s tools as a standard MCP ListToolsResult. References are the _meta["gunesis-game/agent-gateway/reference"] of earlier results.',
+  inputSchema: {
+    type: 'object',
+    properties: { parent: REFERENCE_SCHEMA, child: REFERENCE_SCHEMA },
+    additionalProperties: false,
+  },
 }, {
   name: 'invoke',
   description: 'Invoke a discovered tool using its _meta["gunesis-game/agent-gateway/reference"] and arguments matching its inputSchema.',
@@ -62,14 +67,17 @@ export class McpGateway {
 
   async handle(request: McpRequest, user: string): Promise<RpcResponse> {
     const { id, params } = request;
-    const result = (data: JsonObject): RpcResponse => ({ jsonrpc: '2.0', id, result: data });
+    const { info, instructions } = this.#root.server;
+    // The spec asks servers to identify themselves on every response.
+    const result = (data: JsonObject): RpcResponse =>
+      ({ jsonrpc: '2.0', id, result: { ...data, _meta: { ...McpGateway.#object(data._meta), [SERVER_INFO]: info } } });
     switch (request.method) {
       case 'server/discover':
         return result({
           resultType: 'complete',
           supportedVersions: [McpGateway.protocolVersion],
           capabilities: { tools: {} },
-          _meta: { 'io.modelcontextprotocol/serverInfo': { name: this.#root.server.name, version: '0.1.0' } },
+          ...(instructions !== undefined ? { instructions } : {}),
           ttlMs: 0, cacheScope: 'private',
         });
       case 'tools/list':
@@ -92,33 +100,44 @@ export class McpGateway {
   }
 
   async #discover(user: string, args: JsonObject): Promise<JsonObject> {
-    if (Object.keys(args).some(key => key !== 'reference')) return this.#failure('Invalid discovery arguments');
-    let path: string[] = [];
-    if (args.reference !== undefined) {
-      const route = await this.#references.resolve(user, args.reference);
-      if (!route) return this.#failure('Invalid or expired reference; discover again');
-      if (route.tool !== undefined) return this.#failure('This reference is for a tool; pass it to invoke');
-      path = route.path;
+    if (Object.keys(args).some(key => key !== 'parent' && key !== 'child')) return this.#failure('Invalid discovery arguments');
+    const parent = args.parent === undefined ? [] : await this.#serverPath(user, args.parent);
+    if (typeof parent === 'string') return this.#failure(parent);
+    if (args.child === undefined) {
+      const node = this.#walk(parent)?.node;
+      if (!node) return this.#failure('Server no longer exists; discover again');
+      const servers: JsonObject[] = [];
+      for (const child of node.children) {
+        const { info, instructions } = child.server;
+        servers.push({
+          serverInfo: info,
+          ...(instructions !== undefined ? { instructions } : {}),
+          _meta: { [REFERENCE]: await this.#references.issue(user, { path: [...parent, info.name] }) },
+        });
+      }
+      return this.#success({ servers });
     }
-    const node = this.#walk(path)?.node;
+    const child = await this.#serverPath(user, args.child);
+    if (typeof child === 'string') return this.#failure(child);
+    if (child.length !== parent.length + 1 || parent.some((name, index) => child[index] !== name)) {
+      return this.#failure('child is not a child server of parent');
+    }
+    const node = this.#walk(child)?.node;
     if (!node) return this.#failure('Server no longer exists; discover again');
-    const descriptors: Tool[] = [];
+    const tools: Tool[] = [];
     for (const local of node.server.tools) {
-      const reference = await this.#references.issue(user, { path, tool: local.tool.name });
-      descriptors.push({ ...local.tool, _meta: { ...local.tool._meta, [REFERENCE]: reference } });
+      const reference = await this.#references.issue(user, { path: child, tool: local.tool.name });
+      tools.push({ ...local.tool, _meta: { ...local.tool._meta, [REFERENCE]: reference } });
     }
-    for (const child of node.children) {
-      const { name, title, description } = child.server;
-      const reference = await this.#references.issue(user, { path: [...path, name] });
-      descriptors.push({
-        name,
-        ...(title !== undefined ? { title } : {}),
-        description: `MCP server; pass this reference to discover to list its tools. ${description}`,
-        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-        _meta: { [REFERENCE]: reference },
-      });
-    }
-    return this.#success(this.#list(descriptors));
+    return this.#success(this.#list(tools));
+  }
+
+  /** The path of a server reference, or why the reference is refused. */
+  async #serverPath(user: string, reference: unknown): Promise<string[] | string> {
+    const route = await this.#references.resolve(user, reference);
+    if (!route) return 'Invalid or expired reference; discover again';
+    if (route.tool !== undefined) return 'This reference is for a tool; pass it to invoke';
+    return route.path;
   }
 
   async #invoke(user: string, args: JsonObject): Promise<JsonObject> {

@@ -21,9 +21,10 @@ const META = {
 
 test('tree discovery, invocation, enrichment and authorization', async () => {
   let seenContext: JsonObject | undefined;
+  const info = (name: string, description: string) => ({ name, version: '1.0.0', description });
   const mcp02 = new McpNode({
-    name: 'my-mcp-02',
-    description: 'Invoices',
+    info: info('my-mcp-02', 'Looks up invoices and their payment status.'),
+    instructions: 'Use get_invoice with an invoice id such as INV-1.',
     tools: [{
       tool: {
         name: 'get_invoice',
@@ -41,12 +42,11 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
     }],
   });
   const mcp01 = new McpNode({
-    name: 'my-mcp-01',
-    description: 'Accounts',
+    info: info('my-mcp-01', 'Customer accounts and billing.'),
     tools: [],
     enrich: () => ({ tenant: 'server-added-tenant' }),
   }, [mcp02]);
-  const root = new McpNode({ name: 'agent-gateway', description: 'Root', tools: [] }, [mcp01]);
+  const root = new McpNode({ info: info('agent-gateway', 'Root'), instructions: 'Start with discover.', tools: [] }, [mcp01]);
   const key = randomBytes(32);
   const gateway = new McpGateway(root, new CapabilityReference(async () => key));
 
@@ -60,24 +60,42 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
     request('tools/call', { name, arguments: args }, user);
   const tools = (result: RpcResponse) => (result.result!.structuredContent as JsonObject).tools as Tool[];
   const ref = (list: Tool[], name: string) => list.find(tool => tool.name === name)!._meta![REF] as string;
+  type Listed = { serverInfo: JsonObject; instructions?: string; _meta: JsonObject };
+  const servers = (result: RpcResponse) => (result.result!.structuredContent as JsonObject).servers as Listed[];
+  const serverRef = (list: Listed[], name: string) => list.find(server => server.serverInfo.name === name)!._meta[REF] as string;
   const isError = async (result: Promise<RpcResponse>) => (await result).result!.isError;
 
   const discovery = await request('server/discover');
   assert.deepEqual(discovery.result!.supportedVersions, [VERSION]);
+  assert.equal(discovery.result!.instructions, 'Start with discover.');
+  assert.equal((discovery.result!._meta as JsonObject)['io.modelcontextprotocol/serverInfo'], root.server.info);
   assert.deepEqual(((await request('tools/list')).result!.tools as Tool[]).map(tool => tool.name), ['discover', 'invoke']);
-  assert.equal(await isError(call('discover', { reference: 'forged' })), true);
+  assert.equal(await isError(call('discover', { parent: 'forged' })), true);
 
-  const level1 = tools(await call('discover'));
-  assert.deepEqual(level1.map(tool => tool.name), ['my-mcp-01']);
-  assert.equal(await isError(call('discover', { reference: ref(level1, 'my-mcp-01') }, 'bob')), true);
-  assert.equal(await isError(call('invoke', { reference: ref(level1, 'my-mcp-01'), arguments: {} })), true);
+  // discover(): the servers below the gateway, described by their MCP serverInfo.
+  const top = servers(await call('discover'));
+  assert.deepEqual(top.map(server => server.serverInfo), [mcp01.server.info]);
+  assert.equal(top[0].instructions, undefined);
+  const ref01 = serverRef(top, 'my-mcp-01');
+  assert.equal(await isError(call('discover', { parent: ref01 }, 'bob')), true);
+  assert.equal(await isError(call('invoke', { reference: ref01, arguments: {} })), true);
 
-  const level2 = tools(await call('discover', { reference: ref(level1, 'my-mcp-01') }));
-  assert.deepEqual(level2.map(tool => tool.name), ['my-mcp-02']);
-  const level3 = tools(await call('discover', { reference: ref(level2, 'my-mcp-02') }));
-  assert.deepEqual(level3.map(tool => tool.name), ['get_invoice']);
-  const leaf = ref(level3, 'get_invoice');
-  assert.equal(await isError(call('discover', { reference: leaf })), true);
+  // discover(child): a top-level server's tools. discover(parent): its child servers.
+  assert.deepEqual(tools(await call('discover', { child: ref01 })), []);
+  const below01 = servers(await call('discover', { parent: ref01 }));
+  assert.deepEqual(below01.map(server => server.serverInfo), [mcp02.server.info]);
+  assert.equal(below01[0].instructions, 'Use get_invoice with an invoice id such as INV-1.');
+  const ref02 = serverRef(below01, 'my-mcp-02');
+  assert.deepEqual(servers(await call('discover', { parent: ref02 })), []);
+  // A child must sit directly below the parent it is listed with.
+  assert.equal(await isError(call('discover', { child: ref02 })), true);
+  assert.equal(await isError(call('discover', { parent: ref02, child: ref01 })), true);
+
+  const level = tools(await call('discover', { parent: ref01, child: ref02 }));
+  assert.deepEqual(level.map(tool => tool.name), ['get_invoice']);
+  const leaf = ref(level, 'get_invoice');
+  assert.equal(await isError(call('discover', { parent: leaf })), true);
+  assert.equal(await isError(call('discover', { reference: ref01 })), true);
 
   const executed = await call('invoke', { reference: leaf, arguments: { invoice_id: 'INV-1' } });
   assert.equal(executed.result!.isError, false);
@@ -92,10 +110,12 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
   assert(!JSON.stringify(failed).includes('internal detail'));
 });
 
-test('a level rejects invalid and duplicate names', () => {
-  const server = (name: string) => new McpNode({ name, description: '', tools: [] });
-  assert.throws(() => new McpNode({ name: 'root', description: '', tools: [] }, [server('a'), server('a')]));
-  assert.throws(() => new McpNode({ name: 'root', description: '', tools: [] }, [server('bad name')]));
+test('servers need a description and unique, valid child names', () => {
+  const info = (name: string, description = 'A server') => ({ name, version: '1.0.0', description });
+  const server = (name: string) => new McpNode({ info: info(name), tools: [] });
+  assert.throws(() => new McpNode({ info: info('root'), tools: [] }, [server('a'), server('a')]));
+  assert.throws(() => new McpNode({ info: info('root'), tools: [] }, [server('bad name')]));
+  assert.throws(() => new McpNode({ info: info('root', ' '), tools: [] }));
 });
 
 test('references reject tampering, wrong identity, and expiry', async () => {
@@ -134,7 +154,7 @@ test('the app checks HTTP and MCP headers before the gateway', async t => {
   const list = await (await app.handle(request('tools/list'))).json();
   assert.deepEqual(list.result.tools.map((tool: Tool) => tool.name), ['discover', 'invoke']);
   const discovered = await (await app.handle(request('tools/call', { name: 'discover', arguments: {} }))).json();
-  assert.equal(discovered.result.isError, false);
+  assert.deepEqual(discovered.result.structuredContent, { servers: [] });
 
   const mismatch = request('tools/list');
   mismatch.request.headers.set('Mcp-Method', 'tools/call');

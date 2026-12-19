@@ -7,12 +7,10 @@ export class McpNode {
   readonly children: readonly McpNode[];
 
   constructor(server: McpServer, children: readonly McpNode[] = []) {
-    // A server's tools and its children's names share one discovery level.
-    const names = new Set<string>();
-    for (const name of [...server.tools.map(local => local.tool.name), ...children.map(child => child.server.name)]) {
-      if (!NAME.test(name) || names.has(name)) throw new Error(`Invalid or duplicate name in ${server.name}: ${name}`);
-      names.add(name);
-    }
+    const { name, version, description } = server.info;
+    if (!version || !description?.trim()) throw new Error(`Server ${name} needs a version and a description`);
+    McpNode.#unique(name, 'tool', server.tools.map(local => local.tool.name));
+    McpNode.#unique(name, 'child server', children.map(child => child.server.info.name));
     for (const local of server.tools) {
       if (local.tool.inputSchema.type !== 'object') throw new Error(`Tool ${local.tool.name} needs an object inputSchema`);
     }
@@ -21,7 +19,7 @@ export class McpNode {
   }
 
   child(name: string): McpNode | undefined {
-    return this.children.find(child => child.server.name === name);
+    return this.children.find(child => child.server.info.name === name);
   }
 
   tool(name: string): LocalTool | undefined {
@@ -30,5 +28,13 @@ export class McpNode {
 
   enrich(context: JsonObject): JsonObject {
     return { ...context, ...this.server.enrich?.(context) };
+  }
+
+  static #unique(server: string, kind: string, names: string[]): void {
+    const seen = new Set<string>();
+    for (const name of names) {
+      if (!NAME.test(name) || seen.has(name)) throw new Error(`Invalid or duplicate ${kind} name in ${server}: ${name}`);
+      seen.add(name);
+    }
   }
 }

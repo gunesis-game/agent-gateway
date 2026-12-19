@@ -22,14 +22,23 @@ export type LocalTool = {
   tool: Tool;
   execute(arguments_: JsonObject, context: JsonObject): Promise<JsonObject>;
 };
+/** MCP `Implementation`; `description` is required here so an agent can choose a server. */
+export type Implementation = {
+  name: string;
+  title?: string;
+  version: string;
+  description: string;
+  websiteUrl?: string;
+  icons?: JsonObject[];
+};
 /** What one MCP server in src/mcp-servers/ is and does. */
 export type McpServer = {
-  readonly name: string;
-  readonly title?: string;
-  readonly description: string;
+  readonly info: Implementation;
+  /** MCP `instructions`: guidance for using this server's tools. */
+  readonly instructions?: string;
   readonly tools: readonly LocalTool[];
   /** Adds context that this server's descendants receive. */
   enrich?(context: JsonObject): JsonObject;
 };
-/** A node in the tree, and the tool on it. Without a tool, the node's level is discovered. */
+/** A server in the tree, by its path of names, and optionally a tool on it. */
 export type Route = { path: string[]; tool?: string };
