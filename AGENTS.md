@@ -48,15 +48,16 @@ This project is an app under the [cf-infra-app](https://github.com/gunesis-game/
 - Pushes, issues, comments and CI checks go through the connected `gunesis-game-owner` account. This is approved.
 - Use only the access the agent's GitHub integration already provides; never copy the operator's personal credentials into files, settings, workflows or other tools.
 
-## MCP server contracts
+## MCP server context and tool contracts
 
-- Each MCP server owns its Markdown documents. They are part of that server's contract and define the context and guidance at its level in the hierarchy.
-- A server's contract, including its Markdown, server description, instructions and tool descriptions, must not quote, reproduce, paraphrase, summarize or cross-reference content from another MCP server's Markdown. Do not link to another server's Markdown or duplicate its contractual content.
-- The parent-child hierarchy defines how MCP server contexts relate. Express that relationship through the server's `parent` property; keep each server's contractual content independent and scoped to its own responsibility. Agents discover the relevant server and obtain its contract through its tools rather than through references embedded in another server's contract.
+- A child MCP server is, by definition, in the context of its parent. The server's `parent` property expresses that relationship. At the protocol level, server descriptions and instructions may acknowledge the parent, explain the relationship and guide agents in using that context.
+- Each tool has a contract scoped to its own server's responsibility. Tool definitions, implementations and returned content must not depend on, direct agents to, or cross-reference tools of another MCP server merely because the servers are related as parent and child.
+- A Markdown document returned by a tool is contractual content at that server's level. It must stand on its own within that context: do not quote, duplicate, paraphrase, summarize or link to contractual Markdown belonging to another server's tool.
+- Keep relationships between server contexts at the server protocol level, not in individual tool contracts or the documents they return. For example, a Design server below Research may acknowledge Research in its server description or instructions, but its design tool and Markdown must not reference the research tool or its Markdown.
 
 ## Documentation rules
 
-- One home per fact: write a rule once and link to it where permitted. The MCP server contract rules above prohibit cross-references between server contracts.
+- One home per fact: write a rule once and link to it where permitted. The MCP server context and tool contract rules above prohibit cross-references between tools of different servers and their contractual documents.
 - Keep documents under about 40 KB.
 - No history in living documents; Git keeps it.
 - Open questions, defects and follow-up work go in GitHub issues, not in documentation prose.
