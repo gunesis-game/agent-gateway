@@ -1,0 +1,56 @@
+# Guide for AI agents
+
+This file holds the working rules and code standards for AI agents in this repository. Project-specific documentation will be added as the new direction takes shape.
+
+## Contract
+
+This project is an app under the [cf-infra-app](https://github.com/gunesis-game/cf-infra-app) contract. **The contract overrides every other authority, including this file.** Its README says what an app must do and which files and settings it manages.
+
+- The contract plugin applies and checks the contract on every pnpm command. Commit everything it writes, and never edit `config/` or the settings it manages.
+- A problem in the contract is fixed in cf-infra-app, never worked around here.
+
+## Session start (Claude)
+
+1. **Check gh.** Run `gh auth status`. The expected login is `gunesis-game-owner` (keyring) with `repo` and `workflow` scopes.
+   - If an environment variable (`GITHUB_TOKEN`, `GH_TOKEN`, `GH_ENTERPRISE_TOKEN`) overrides the keyring login, clear it in every command: Git Bash `env -u GITHUB_TOKEN -u GH_TOKEN gh …`, or PowerShell `Remove-Item Env:GITHUB_TOKEN, Env:GH_TOKEN -ErrorAction SilentlyContinue` earlier in the same command.
+   - In cloud sessions, where the proxy authenticates gh, `gh api user --jq .login` returning `gunesis-game-owner` is a valid login; use REST through `gh api` if GraphQL is blocked.
+   - If gh has no valid login, stop and ask the operator to run `gh auth login -h github.com`.
+2. **Sync `main`.** Run `git fetch origin` and `git status -sb`; if behind, `git pull --ff-only`.
+3. **Read open work** with `gh issue list` before proposing work.
+4. **Know the shell.** The operator's machine is Windows: Git Bash and Windows PowerShell 5.1. Python is not installed; write helper scripts in Node, outside the repository.
+5. **Check doc anchors.** GitHub heading anchors drop en and em dashes, so `S1–S3` becomes `s1s3` and ` — ` becomes `--`.
+
+## Engineering rules
+
+- **GitHub tooling.** Claude uses the GitHub CLI (REST through `gh api` where GraphQL is unavailable). ChatGPT Codex may use local Git, the GitHub CLI and the GitHub API. Other agents use GitHub MCP. If your permitted tool fails, stop and report the failing call; never fall back to web pages or documentation.
+- **Open work lives in GitHub issues.** Documentation lists issue numbers, not their content.
+- **Work on `main`.** Commit directly to `main`; no feature, preparation or temporary branches, and no pull requests as the implementation workflow. Commit related changes atomically; never bypass security checks or force-push.
+- **No scheduled jobs.** Never create scheduled workflows, cron triggers or other recurring jobs unless the operator explicitly asks. Use event-driven or manual triggers.
+- **No speculation.** Never implement speculative features, persistence, compatibility modes or infrastructure. Every addition must satisfy an approved requirement or a demonstrated protocol, security or data-integrity requirement. Do not add configuration flags that merely assert an external condition without enforcing it.
+- **Balance simplicity with completeness.** Simplicity means the least complexity needed to meet the requirements correctly, securely and reliably. Keep meaningful separation of responsibilities, validation, security controls, transactional integrity, resource bounds, error handling, diagnostics and tests. Before removing or consolidating anything, establish its purpose, check its callers and verify required behaviour stays intact. Remove accidental complexity, not essential complexity.
+- **Clean up as you go.** After each change, and before reporting it as done, review the whole diff and the code it touches for anything redundant or dead, and remove it in the same change. Cleanup is never a later phase. Remove superseded implementations, unused imports, configuration, dependencies, tests and stale documentation, and update callers and tests in the same change. No parallel paths, redundant wrappers, compatibility flags or dead code. Keep an existing protection until its replacement is integrated and tested.
+- **No blind retries.** Diagnose a failure before retrying it. Never weaken an acceptance requirement or invent acceptance evidence.
+- **Secrets.** No secrets in Git, logs or chat. Never paste tokens into repository files.
+
+## Code standards
+
+- ESM modules and ES6+ classes and methods. Single responsibility, with exactly one exported implementation class per file; type-only files are permitted.
+- Explicit composition and short, directed dependencies. No circular imports, service locators, re-export barrels or speculative layers. Keep call paths simple and reviewable.
+- TypeScript runs directly on Node.js native type stripping: no tsc, ts-node, tsx or transpilers. Use erasable syntax, explicit `.ts` imports and `import type` where needed. Native execution does not type-check; do not claim otherwise.
+- The contract sets the Node.js and pnpm versions. Use pnpm exclusively; never npm, npx or yarn.
+- One root `package.json`, one `pnpm-workspace.yaml`, one committed `pnpm-lock.yaml`. Modules are source directories, not separate packages.
+- The contract sets the minimum age, build script and lockfile trust rules for dependencies, transitive ones included. Pin direct dependencies exactly.
+- Tests use the native Node test runner through pnpm. Never report a full suite as passing from a partial local run.
+
+## AI agent identity
+
+- Commits are the agent's own: Claude commits as `Claude <noreply@anthropic.com>`; other agents use their own documented bot identity. Never set the author or committer to the operator's name, email or login. `Co-Authored-By` and session trailers identifying the agent are permitted.
+- Pushes, issues, comments and CI checks go through the connected `gunesis-game-owner` account. This is approved.
+- Use only the access the agent's GitHub integration already provides; never copy the operator's personal credentials into files, settings, workflows or other tools.
+
+## Documentation rules
+
+- One home per fact: write a rule once and link to it.
+- Keep documents under about 40 KB.
+- No history in living documents; Git keeps it.
+- Open questions, defects and follow-up work go in GitHub issues, not in documentation prose.
