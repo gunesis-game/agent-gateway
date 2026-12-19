@@ -1,0 +1,41 @@
+{
+  "files": {
+    "bootstrap.ts": "92535ac5872a78dedb4cae3049c2a466b8d3cfef8539b4aab486d0c4d02131b1",
+    "context.ts": "fbbd41da2bab0c50a85d1ed8e764ed288f36273b90dc512167a0ce10713906d5",
+    "error-log-queue.ts": "0026670e0c5e12c6d1a2a57de2d2383726603c879d09ef9b9305feee3a94c85c",
+    "folder.ts": "b5b6a4a0490e1a4471427dd3dee50f70981b0b6de4aaf3c44a8a7bbc00196c4b",
+    "group-channel.ts": "3af446ac6213c786b35149518673882c74f872a554bca18f132596d47fdebd38",
+    "hub-channel.ts": "5534de788a67bb60b8145bad557bd08b03bc76a7b16318eb320af91f023374e5",
+    "identity.ts": "47febbb5b0fe58006efd062aef7915270a5f40859bdb34bf6522a4bb6f2b6862",
+    "info-log-queue.ts": "b11e9c3c8db4aacbbf624c43ff01739518c6fa658fab91ebaeee67ed0a81dd6c",
+    "log-message-queue.ts": "4aee915b57fa2a3f0556a59f79342c1860f2711ff9ec3af89d069d2779fc6291",
+    "logger.ts": "fbed2062aa9c9a10c3b567dff0d47aaffdca25464957b3339f09e7b52bcd14bb",
+    "mount.ts": "a695a9829cf596d9d6d3807596e2458168930c74ce5a427e935cc2c02af0ce76",
+    "state-consumer.ts": "ecc7327d836954f1d302263629e3ca76782e3af49a1520c0eda2d33e63b17e5e",
+    "state-producer.ts": "c1440e41ff4abae28f024eb677e5c079ff25dfa141477e1d5471b038399834b5",
+    "stop-context.ts": "7c476b1aa469e1c6e2277d1d8330b903cc74deb32993f42260b639b6857f5e1b",
+    "user-files-error.ts": "32c3dd0b8588020cdc075e9d65f6f5b763e64a94218dacab1c7eda4b9b3ebdcd",
+    "user-files.ts": "f5a311dc77210d8a08c0c3fbaf2afec2dfc22e436a70166bfbbc49e763b9547a",
+    "warn-log-queue.ts": "cd59a8c2398035560410803158b870b82f0a3c210b1b617fe679f5e19d5c0689"
+  },
+  "settings": [
+    "minimumReleaseAge",
+    "minimumReleaseAgeExclude",
+    "minimumReleaseAgeStrict",
+    "trustPolicy",
+    "trustLockfile",
+    "blockExoticSubdeps",
+    "strictDepBuilds",
+    "allowBuilds"
+  ],
+  "npmrc": [
+    "registry",
+    "@gunesis-game:registry"
+  ],
+  "fields": [
+    "type",
+    "engines",
+    "packageManager",
+    "cfInfra"
+  ]
+}
