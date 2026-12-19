@@ -13,7 +13,7 @@ const TREE = McpServerTree.build({
   info: {
     name: 'agent-gateway',
     title: 'Agent gateway',
-    version: '0.1.0',
+    version: '0.2.0',
     description: 'One entry point to a tree of MCP servers.',
   },
   instructions: 'Tools are grouped by MCP server. Call discover with no arguments to list the servers below '
