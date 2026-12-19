@@ -29,3 +29,5 @@ The tree is currently empty.
 ## Development
 
 Run `pnpm install` and `pnpm test` using the contract-required toolchain. The tests use Node's native test runner and native TypeScript stripping.
+
+The [Deliver](.github/workflows/deliver.yml) workflow installs with the contract check, tests and packs the package on every push to `main`. Run it by hand with `publish` ticked to publish that tested package to GitHub Packages; the version in `package.json` must be new.
