@@ -4,7 +4,7 @@ import type { Implementation, JsonObject, LocalTool, McpServer } from '../../mcp
 const OVERVIEW = new URL('./overview.md', import.meta.url);
 
 /** The Gunesis project's documentation, for people and for steering AI agents, and its activities. */
-export class ProjectSteering implements McpServer {
+export default class ProjectSteering implements McpServer {
   readonly info: Implementation = {
     name: 'gunesis-project-steering',
     title: 'Gunesis Project Steering',

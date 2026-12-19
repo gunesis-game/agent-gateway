@@ -1,15 +1,17 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { serve } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
 import { CapabilityReference } from '../src/capability-reference.ts';
 import { JsonMessage } from '../src/json-message.ts';
 import { McpGateway } from '../src/mcp-gateway.ts';
 import { McpNode } from '../src/mcp-node.ts';
-import { ProjectSteering } from '../src/mcp-servers/project-steering/project-steering.ts';
+import { McpServerTree } from '../src/mcp-server-tree.ts';
+import ProjectSteering from '../src/mcp-servers/project-steering/server.ts';
 import { ReferenceKey } from '../src/reference-key.ts';
 import type { JsonObject, RpcResponse, Tool } from '../src/mcp-types.ts';
 
@@ -117,6 +119,43 @@ test('servers need a description and unique, valid child names', () => {
   assert.throws(() => new McpNode({ info: info('root'), tools: [] }, [server('a'), server('a')]));
   assert.throws(() => new McpNode({ info: info('root'), tools: [] }, [server('bad name')]));
   assert.throws(() => new McpNode({ info: info('root', ' '), tools: [] }));
+});
+
+test('each server sits below the parent it names, or below the gateway', () => {
+  const server = (name: string, parent?: string) =>
+    ({ info: { name, version: '1.0.0', description: 'A server' }, parent, tools: [] });
+  const root = server('agent-gateway');
+  const shape = (node: McpNode): unknown => [node.server.info.name, node.children.map(shape)];
+  const tree = McpServerTree.build(root, [server('c', 'a'), server('b'), server('a'), server('d', 'c')]);
+  assert.deepEqual(shape(tree), ['agent-gateway', [['a', [['c', [['d', []]]]]], ['b', []]]]);
+  assert.throws(() => McpServerTree.build(root, [server('a', 'missing')]), /unknown parent/);
+  assert.throws(() => McpServerTree.build(root, [server('a', 'agent-gateway')]), /unknown parent/);
+  assert.throws(() => McpServerTree.build(root, [server('a', 'b'), server('b', 'a')]), /cycle/);
+  assert.throws(() => McpServerTree.build(root, [server('a'), server('b', 'a'), server('a', 'b')]), /Duplicate/);
+  assert.throws(() => McpServerTree.build(root, [server('agent-gateway')]), /Duplicate/);
+});
+
+test('every server folder holds a server.ts that exports only a default class', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'gateway-servers-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const url = pathToFileURL(directory + '/');
+  const folder = async (name: string, source?: string) => {
+    await mkdir(join(directory, name));
+    if (source !== undefined) await writeFile(join(directory, name, 'server.ts'), source);
+  };
+  await folder('child', `export default class { info = { name: 'child', version: '1.0.0', description: 'C' }; parent = 'top'; tools = []; }`);
+  await folder('top', `export default class { info = { name: 'top', version: '1.0.0', description: 'T' }; tools = []; }`);
+  await writeFile(join(directory, 'notes.md'), 'Not a folder, so not a server.');
+  const servers = await McpServerTree.load(url);
+  assert.deepEqual(servers.map(server => [server.info.name, server.parent]), [['child', 'top'], ['top', undefined]]);
+
+  await folder('empty');
+  await assert.rejects(McpServerTree.load(url), /empty needs a loadable server\.ts/);
+  await rm(join(directory, 'empty'), { recursive: true });
+  await folder('named', `export class Named {}`);
+  await assert.rejects(McpServerTree.load(url), /must export only a default class/);
+  await writeFile(join(directory, 'named', 'server.ts'), `export default class {}\nexport const extra = 1;`);
+  await assert.rejects(McpServerTree.load(url), /must export only a default class/);
 });
 
 test('references reject tampering, wrong identity, and expiry', async () => {

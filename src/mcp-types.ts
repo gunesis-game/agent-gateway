@@ -31,9 +31,11 @@ export type Implementation = {
   websiteUrl?: string;
   icons?: JsonObject[];
 };
-/** What one MCP server in src/mcp-servers/ is and does. */
+/** What one MCP server in src/mcp-servers/<folder>/server.ts is and does. */
 export type McpServer = {
   readonly info: Implementation;
+  /** The `info.name` of the server this one sits below; omitted, it sits directly below the gateway. */
+  readonly parent?: string;
   /** MCP `instructions`: guidance for using this server's tools. */
   readonly instructions?: string;
   readonly tools: readonly LocalTool[];
