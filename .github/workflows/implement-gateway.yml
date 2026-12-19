@@ -7,6 +7,7 @@ permissions:
 concurrency: implement-gateway
 jobs:
   verify-and-commit:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -16,10 +17,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '26'
-      - uses: pnpm/action-setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1
         with:
           version: 12.27.0
-          run_install: false
+          install: false
       - name: Apply reviewed implementation
         run: |
           base64 -d > "$RUNNER_TEMP/gateway.patch" <<'PATCH_BASE64'
@@ -671,6 +672,7 @@ jobs:
           pnpm run test
       - name: Commit verified implementation and remove workflow
         run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git rm .github/workflows/implement-gateway.yml
           git add -A
           git diff --cached --check
