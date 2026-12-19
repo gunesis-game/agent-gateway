@@ -1,7 +1,6 @@
 export type JsonObject = Record<string, unknown>;
 export type RequestId = string | number;
-export type RpcRequest = {
-  jsonrpc: '2.0';
+export type McpRequest = {
   id: RequestId;
   method: string;
   params: JsonObject;
@@ -14,6 +13,7 @@ export type RpcResponse = {
 };
 export type Tool = JsonObject & {
   name: string;
+  title?: string;
   description?: string;
   inputSchema: JsonObject;
   _meta?: JsonObject;
@@ -22,7 +22,14 @@ export type LocalTool = {
   tool: Tool;
   execute(arguments_: JsonObject, context: JsonObject): Promise<JsonObject>;
 };
-export type ChildConnection = (
-  request: RpcRequest,
-) => Promise<RpcResponse | undefined>;
-export type Route = { tool: string; childReference?: string };
+/** What one MCP server in src/mcp-servers/ is and does. */
+export type McpServer = {
+  readonly name: string;
+  readonly title?: string;
+  readonly description: string;
+  readonly tools: readonly LocalTool[];
+  /** Adds context that this server's descendants receive. */
+  enrich?(context: JsonObject): JsonObject;
+};
+/** A node in the tree, and the tool on it. Without a tool, the node's level is discovered. */
+export type Route = { path: string[]; tool?: string };

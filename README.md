@@ -4,22 +4,24 @@ A TypeScript MCP application implementing progressive server-side discovery, und
 
 ## Public interface
 
-The gateway implements a minimal stateless MCP `2026-07-28` HTTP endpoint at its contract mount. Its `tools/list` always returns two tools:
+The gateway is the only MCP server. It implements a minimal stateless MCP `2026-07-28` HTTP endpoint at its contract mount. Its `tools/list` always returns two tools:
 
-- `discover()` queries its immediate child for a standard MCP tool list. A discovered `discover` descriptor reveals the next level when invoked with its reference.
-- `invoke(reference, arguments)` invokes a previously discovered business tool.
+- `discover(reference?)` lists one level of the tree. Without a reference it lists the top level. A level contains the tools of that server and one descriptor for each of its child servers; pass a server descriptor's reference to `discover` to open it.
+- `invoke(reference, arguments)` invokes a discovered tool.
 
-Each discovery result is a standard `ListToolsResult` in the outer `CallToolResult.structuredContent`, also serialized in text content for clients that do not render structured content. The only application-specific descriptor metadata is `_meta["gunesis-game/agent-gateway/reference"]`. Pass that value as the `reference` argument of the gateway's static `discover` or `invoke`. Embedded tool definitions are data, not new registered client tools.
+Each discovery result is a standard `ListToolsResult` in the outer `CallToolResult.structuredContent`, also serialized in text content for clients that do not render structured content. The only application-specific descriptor metadata is `_meta["gunesis-game/agent-gateway/reference"]`. Embedded tool definitions are data, not new registered client tools.
 
-A reference is signed by the issuing node, bound to the authenticated user and expires after 15 minutes. It is an invocation identifier, not a secret credential. It contains neither an endpoint nor private context. The gateway keeps its signing key in the contract-provided Folder; a replacement instance can validate previously issued references. A node never needs to know a grandchild endpoint.
+A reference names a place in the tree: a server, or a tool on it. It is signed by the gateway, bound to the authenticated user and expires after 15 minutes. It is an invocation identifier, not a secret credential. The signing key is kept in the contract-provided Folder, so a replacement instance accepts references issued earlier.
 
-## Delegation
+## MCP servers
 
-The root sends standard MCP JSON-RPC messages to the immediate child on the contract channel `agent-gateway-mcp-01`. A child is not installed or deployed by this package. It can use the reusable `McpNode` class to implement its own discovery, local tools and delegation. Parent-side context enrichment is carried only in the downstream request metadata, not returned to the caller. A child integration must authenticate its upstream caller and validate its private context; `senderApp` alone is not an authorization claim.
+To the consumer the levels look like separate MCP servers. They all run inside this app:
 
-The initial tests exercise Gateway → MCP 01 → MCP 02 using in-process test nodes and a contract channel stand-in. They prove delegation and enrichment, reference validation and recovery, and an offline node leaving the gateway catalogue unchanged. If no child is subscribed, root discovery returns a standard tool execution error. No downstream connection is attempted by a catalogue request.
+- Each server lives in `src/mcp-servers/<name>/`: a class that implements `McpServer` from `src/mcp-types.ts`, with its name, description and tools.
+- `src/app.ts` builds the tree explicitly from `McpNode`s, for example `new McpNode(new MyMcp01(), [new McpNode(new MyMcp02())])`. Names must be unique within a level.
+- A server's optional `enrich` adds context that its descendants' tools receive. The context is passed in-process and never returned to the caller.
 
-This is an initial tool-focused implementation, not a claim of full MCP conformance or a deployed multi-server system. See [issue #1](https://github.com/gunesis-game/agent-gateway/issues/1) for the deployed child integration.
+The tree is currently empty.
 
 ## Development
 

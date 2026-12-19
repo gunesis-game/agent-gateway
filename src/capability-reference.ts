@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Route } from './mcp-types.ts';
 
 export class CapabilityReference {
+  static readonly maxLength = 16_384;
   readonly #key: () => Promise<Buffer>;
   readonly #now: () => number;
 
@@ -15,13 +16,11 @@ export class CapabilityReference {
       ...route,
       expires: this.#now() + 15 * 60_000,
     })).toString('base64url');
-    const reference = payload + '.' + (await this.#sign(user, payload)).toString('base64url');
-    if (reference.length > 16_384) throw new Error('Capability hierarchy is too deep');
-    return reference;
+    return payload + '.' + (await this.#sign(user, payload)).toString('base64url');
   }
 
   async resolve(user: string, reference: unknown): Promise<Route | undefined> {
-    if (typeof reference !== 'string' || reference.length > 16_384 ||
+    if (typeof reference !== 'string' || reference.length > CapabilityReference.maxLength ||
         !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(reference)) return undefined;
     const [payload, signature] = reference.split('.');
     const expected = await this.#sign(user, payload);
@@ -31,10 +30,10 @@ export class CapabilityReference {
         !timingSafeEqual(supplied, expected)) return undefined;
     try {
       const route = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-      if (typeof route.tool !== 'string' ||
-          (route.childReference !== undefined && typeof route.childReference !== 'string') ||
+      if (!Array.isArray(route.path) || !route.path.every((name: unknown) => typeof name === 'string') ||
+          (route.tool !== undefined && typeof route.tool !== 'string') ||
           !Number.isSafeInteger(route.expires) || route.expires <= this.#now()) return undefined;
-      return { tool: route.tool, childReference: route.childReference };
+      return { path: route.path, ...(route.tool !== undefined ? { tool: route.tool } : {}) };
     } catch {
       return undefined;
     }
