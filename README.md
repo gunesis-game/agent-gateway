@@ -22,6 +22,7 @@ To the consumer the levels look like separate MCP servers. They all run inside t
 
 - Each server is a folder in `src/mcp-servers/` holding `server.ts`, whose only export is a default class that implements `McpServer` from `src/mcp-types.ts`; the gateway fails to start if a folder breaks this. Its `info` is the MCP `Implementation`, with a required `description` of what the server is for, written for an agent choosing between servers. Its optional `instructions` follow MCP: guidance for using its tools that does not repeat their descriptions.
 - A server's optional `parent` is the `info.name` of the server it sits below; without one it sits directly below the gateway, which is the root. Adding a folder adds the server: nothing else names it. Server names must be unique in the tree, and tool names within a server. A parent that does not exist, or parents that form a cycle, stop the gateway from starting.
+- `McpNode` appends downstream impact guidance to the discovery instructions of any node with children. The guidance asks agents to discover child servers and assess potential impact if their context changes; it does not expose child identities or alter tool contracts. Leaf nodes keep their own instructions unchanged.
 - A server's optional `enrich` adds context that its descendants' tools receive. The context is passed in-process and never returned to the caller.
 
 The gateway has the following server hierarchy:

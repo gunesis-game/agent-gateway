@@ -20,6 +20,7 @@ import type { JsonObject, RpcResponse, Tool } from '../src/mcp-types.ts';
 
 const VERSION = '2026-07-28';
 const REF = 'gunesis-game/agent-gateway/reference';
+const IMPACT_GUIDANCE = 'If information within this server\'s context is added, changed, corrected or invalidated, discover its child MCP servers and assess the potential downstream impact.';
 const META = {
   'io.modelcontextprotocol/protocolVersion': VERSION,
   'io.modelcontextprotocol/clientCapabilities': {},
@@ -73,7 +74,7 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
 
   const discovery = await request('server/discover');
   assert.deepEqual(discovery.result!.supportedVersions, [VERSION]);
-  assert.equal(discovery.result!.instructions, 'Start with discover.');
+  assert.equal(discovery.result!.instructions, `Start with discover.\n\n${IMPACT_GUIDANCE}`);
   assert.equal((discovery.result!._meta as JsonObject)['io.modelcontextprotocol/serverInfo'], root.server.info);
   assert.deepEqual(((await request('tools/list')).result!.tools as Tool[]).map(tool => tool.name), ['discover', 'invoke']);
   assert.equal(await isError(call('discover', { parent: 'forged' })), true);
@@ -81,7 +82,11 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
   // discover(): the servers below the gateway, described by their MCP serverInfo.
   const top = servers(await call('discover'));
   assert.deepEqual(top.map(server => server.serverInfo), [mcp01.server.info]);
-  assert.equal(top[0].instructions, undefined);
+  assert.equal(top[0].instructions, IMPACT_GUIDANCE);
+  assert.equal(mcp01.server.instructions, undefined);
+  assert(!JSON.stringify(top).includes('my-mcp-02'));
+  assert(!JSON.stringify(top).includes(mcp02.server.info.description));
+  assert(!JSON.stringify(top).includes('get_invoice'));
   const ref01 = serverRef(top, 'my-mcp-01');
   assert.equal(await isError(call('discover', { parent: ref01 }, 'bob')), true);
   assert.equal(await isError(call('invoke', { reference: ref01, arguments: {} })), true);
@@ -114,6 +119,17 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
   const failed = await call('invoke', { reference: leaf, arguments: { invoice_id: 'broken' } });
   assert.equal(failed.result!.isError, true);
   assert(!JSON.stringify(failed).includes('internal detail'));
+});
+
+test('only nodes with children add downstream impact guidance', () => {
+  const server = (name: string) => ({ info: { name, version: '1.0.0', description: 'A server' }, tools: [] });
+  const leaf = new McpNode(server('leaf'));
+  assert.equal(leaf.instructions, undefined);
+  const branch = new McpNode({ ...server('branch'), instructions: 'Existing instructions.' }, [leaf]);
+  assert.equal(branch.instructions, `Existing instructions.\n\n${IMPACT_GUIDANCE}`);
+  assert.equal(branch.server.instructions, 'Existing instructions.');
+  const root = new McpNode(server('root'), [branch]);
+  assert.equal(root.instructions, IMPACT_GUIDANCE);
 });
 
 test('servers need a description and unique, valid child names', () => {
@@ -203,7 +219,9 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const discovered = await send(rpc('tools/call', { name: 'discover', arguments: {} }));
   assert.deepEqual(discovered.result.structuredContent.servers.map((server: JsonObject) => server.serverInfo), [new ProjectSteering().info]);
   const call = async (name: string, args: JsonObject) => (await send(rpc('tools/call', { name, arguments: args }))).result;
-  const steering = discovered.result.structuredContent.servers[0]._meta[REF];
+  const steeringEntry = discovered.result.structuredContent.servers[0];
+  assert.equal(steeringEntry.instructions, `${new ProjectSteering().instructions}\n\n${IMPACT_GUIDANCE}`);
+  const steering = steeringEntry._meta[REF];
   const [overview] = (await call('discover', { child: steering })).structuredContent.tools;
   assert.equal(overview.name, 'project_overview');
   const read = await call('invoke', { reference: overview._meta[REF], arguments: {} });
@@ -214,6 +232,8 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   // Research names project steering as its parent, so it is listed below it.
   const below = (await call('discover', { parent: steering })).structuredContent.servers;
   assert.deepEqual(below.map((server: JsonObject) => server.serverInfo), [new ProjectSteeringResearch().info]);
+  assert.equal(below[0].instructions, `${new ProjectSteeringResearch().instructions}\n\n${IMPACT_GUIDANCE}`);
+  assert(!JSON.stringify(below).includes(new ProjectSteeringAnalysis().info.name));
   const [research] = (await call('discover', { parent: steering, child: below[0]._meta[REF] })).structuredContent.tools;
   assert.equal(research.name, 'project_research');
   assert.equal(research.annotations.readOnlyHint, true);
@@ -227,6 +247,8 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const researchRef = below[0]._meta[REF];
   const analyses = (await call('discover', { parent: researchRef })).structuredContent.servers;
   assert.deepEqual(analyses.map((server: JsonObject) => server.serverInfo), [new ProjectSteeringAnalysis().info]);
+  assert.equal(analyses[0].instructions, `${new ProjectSteeringAnalysis().instructions}\n\n${IMPACT_GUIDANCE}`);
+  assert(!JSON.stringify(analyses).includes(new ProjectSteeringDesign().info.name));
   const analysisRef = analyses[0]._meta[REF];
   assert.equal((await call('discover', { parent: steering, child: analysisRef })).isError, true);
   const [analysis] = (await call('discover', { parent: researchRef, child: analysisRef })).structuredContent.tools;
@@ -241,6 +263,7 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   // Design is in the context of analysis, not a direct child of research.
   const designs = (await call('discover', { parent: analysisRef })).structuredContent.servers;
   assert.deepEqual(designs.map((server: JsonObject) => server.serverInfo), [new ProjectSteeringDesign().info]);
+  assert.equal(designs[0].instructions, new ProjectSteeringDesign().instructions);
   const designRef = designs[0]._meta[REF];
   assert.equal((await call('discover', { parent: researchRef, child: designRef })).isError, true);
   const [design] = (await call('discover', { parent: analysisRef, child: designRef })).structuredContent.tools;

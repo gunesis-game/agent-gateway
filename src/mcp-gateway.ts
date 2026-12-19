@@ -67,7 +67,8 @@ export class McpGateway {
 
   async handle(request: McpRequest, user: string): Promise<RpcResponse> {
     const { id, params } = request;
-    const { info, instructions } = this.#root.server;
+    const { info } = this.#root.server;
+    const { instructions } = this.#root;
     // The spec asks servers to identify themselves on every response.
     const result = (data: JsonObject): RpcResponse =>
       ({ jsonrpc: '2.0', id, result: { ...data, _meta: { ...McpGateway.#object(data._meta), [SERVER_INFO]: info } } });
@@ -108,7 +109,8 @@ export class McpGateway {
       if (!node) return this.#failure('Server no longer exists; discover again');
       const servers: JsonObject[] = [];
       for (const child of node.children) {
-        const { info, instructions } = child.server;
+        const { info } = child.server;
+        const { instructions } = child;
         servers.push({
           serverInfo: info,
           ...(instructions !== undefined ? { instructions } : {}),

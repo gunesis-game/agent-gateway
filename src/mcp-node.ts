@@ -18,6 +18,14 @@ export class McpNode {
     this.children = children;
   }
 
+  /** Adds downstream impact guidance without disclosing child identities. */
+  get instructions(): string | undefined {
+    const instructions = this.server.instructions;
+    if (this.children.length === 0) return instructions;
+    const guidance = 'If information within this server\'s context is added, changed, corrected or invalidated, discover its child MCP servers and assess the potential downstream impact.';
+    return instructions ? `${instructions}\n\n${guidance}` : guidance;
+  }
+
   child(name: string): McpNode | undefined {
     return this.children.find(child => child.server.info.name === name);
   }
