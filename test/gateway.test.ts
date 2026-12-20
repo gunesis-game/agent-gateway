@@ -325,6 +325,11 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   await readOverview({ child: steering }, 'project-steering');
   const [reader, curator] = (await call('discover', { child: steering })).structuredContent.tools;
   assert.equal(curator.annotations.readOnlyHint, false);
+  const missing = await call('invoke', {
+    reference: curator._meta[REF], arguments: { heading: 'Missing section', markdown: 'Rejected' },
+  });
+  assert.equal(missing.isError, true);
+  assert.equal(missing.content[0].text, 'Section not found. Use the exact heading text without ##.');
   const update = await call('invoke', {
     reference: curator._meta[REF], arguments: { heading: 'Current direction', markdown: 'Revised direction' },
   });

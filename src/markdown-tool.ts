@@ -1,3 +1,4 @@
+import { ToolInputError } from './tool-input-error.ts';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import type { JsonObject, LocalTool, Tool } from './mcp-types.ts';
 
@@ -21,7 +22,7 @@ export abstract class MarkdownTool implements LocalTool {
   }
 
   async execute(args: JsonObject): Promise<JsonObject> {
-    if (Object.keys(args).length !== 0) throw new Error('Markdown tools take no arguments');
+    if (Object.keys(args).length !== 0) throw new ToolInputError('Markdown tools take no arguments');
     return { markdown: await this.#read() };
   }
 
@@ -41,7 +42,7 @@ export abstract class MarkdownTool implements LocalTool {
     const edit = this.#pending.then(async () => {
       if (!this.#saved) throw new Error('Read-only Markdown file');
       const result = transform(await this.#read());
-      if (Buffer.byteLength(result) > 40 * 1024) throw new Error('Overview exceeds 40 KiB');
+      if (Buffer.byteLength(result) > 40 * 1024) throw new ToolInputError('Overview exceeds 40 KiB');
       const temporary = this.#saved + '.tmp';
       try {
         await writeFile(temporary, result, { mode: 0o600 });
