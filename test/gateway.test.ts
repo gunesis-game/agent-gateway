@@ -301,7 +301,42 @@ test('startup reports a failed UserFiles read once and restores the other nodes'
   assert.deepEqual(warnings, ['project-steering.md failed during UserFiles.read (not-allowed)']);
 });
 
-test('missing overviews use bundled Markdown and failed writes leave no staged edits', async t => {
+test('overview hits disk, curator preserves remote changes and invalidates only its own cache', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'gateway-cache-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const files = userFiles();
+  const create = await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url));
+  const servers = create(folder, files);
+  const root = servers.find(s => s.info.name === 'gunesis-project-steering')!;
+  const other = servers.find(s => s !== root)!;
+  const name = 'project-steering.md';
+  const path = join(folder, name);
+  const read = files.read;
+  let reads = 0;
+  files.read = async (ctx, key) => {
+    reads++;
+    return read(ctx, key);
+  };
+  const original = await root.overview.read(context);
+  await other.overview.read(context);
+  await files.write(context, name, original.replace('ToDo', 'External change'));
+  assert.equal(await root.overview.read(context), original);
+  assert.equal(reads, 2);
+  await root.tools[1].execute({ heading: 'Current direction', markdown: 'New direction' }, {}, context);
+  await assert.rejects(readFile(path), { code: 'ENOENT' });
+  await other.overview.read(context);
+  assert.equal(reads, 3);
+  const updated = await root.overview.read(context);
+  assert.match(updated, /External change/);
+  assert.match(updated, /New direction/);
+  assert.equal(await root.overview.read(context), updated);
+  assert.equal(reads, 4);
+  await rm(path);
+  assert.equal(await root.overview.read(context), updated);
+  assert.equal(reads, 5);
+});
+
+test('missing overviews use bundled Markdown and failed writes leave no cached edits', async t => {
   const warnings: string[] = [];
   const context = captureWarnings(warnings);
   const folder = await mkdtemp(join(tmpdir(), 'gateway-staging-'));
@@ -318,7 +353,7 @@ test('missing overviews use bundled Markdown and failed writes leave no staged e
   files.write = write;
   assert.deepEqual(await overview.execute({}, {}, context), { markdown: original });
   assert.equal(await files.read(context, name), original);
-  assert.deepEqual(await readdir(folder), []);
+  assert.equal(await readFile(join(folder, name), 'utf8'), original);
   files.write = async () => { throw Object.assign(new Error('offline'), { reason: 'unavailable' }); };
   await assert.rejects(curator.execute({ heading: 'Current direction', markdown: 'lost' }, {}, context), /offline/);
   await assert.rejects(curator.execute({ heading: 'Missing', markdown: 'lost' }, {}, context), /Section not found/);
@@ -328,13 +363,14 @@ test('missing overviews use bundled Markdown and failed writes leave no staged e
   ]);
   assert.equal(await files.read(context, name), original);
   assert.deepEqual(await readdir(folder), []);
-  await writeFile(join(folder, name + '.stage'), 'interrupted');
+  await writeFile(join(folder, name), 'interrupted');
   await write(context, name, 'Remote revision');
-  assert.deepEqual(await overview.execute({}, {}, context), { markdown: 'Remote revision' });
-  assert.deepEqual(await readdir(folder), []);
+  const restarted = create(folder, files).find(s => s.info.name === 'gunesis-project-steering')!;
+  assert.equal(await restarted.overview.read(context), 'Remote revision');
+  assert.equal(await readFile(join(folder, name), 'utf8'), 'Remote revision');
   const missing = create(join(folder, 'missing'), files).find(s => s.info.name === 'gunesis-project-steering')!;
   await assert.rejects(missing.overview.read(context), { code: 'ENOENT' });
-  assert.equal(warnings.at(-1), 'project-steering.md failed during local staging write (ENOENT)');
+  assert.equal(warnings.at(-1), 'project-steering.md failed during local cache write (ENOENT)');
 });
 
 test('planned stop drains in-flight startup uploads for every server', async t => {

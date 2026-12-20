@@ -52,8 +52,15 @@ export class App implements HubChannel<'agent-gateway'> {
     }
   }
 
-  async beforeStop(_context: StopContext): Promise<void> {
+  async beforeStop(context: StopContext): Promise<void> {
     await Promise.allSettled(this.#active);
+    await Promise.all(this.#servers.map(async server => {
+      try {
+        await server.overview.clearCache();
+      } catch {
+        context.logger.warn.enqueue(new Error('Could not clear overview cache for ' + server.info.name));
+      }
+    }));
   }
 
   async #respond(context: Context): Promise<Response> {

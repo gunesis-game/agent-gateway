@@ -9,7 +9,8 @@ import type { JsonObject, LocalTool, Tool } from './mcp-types.ts';
 type Storage = {
   files: GatewayMarkdown;
   name: string;
-  stage: string;
+  cache: string;
+  valid: boolean;
   pending: Promise<void>;
 };
 
@@ -26,7 +27,7 @@ export abstract class MarkdownTool implements LocalTool {
     }
     return {
       files, name, pending: Promise.resolve(),
-      stage: join(folder, name + '.stage'),
+      cache: join(folder, name), valid: false,
     };
   }
 
@@ -66,44 +67,53 @@ export abstract class MarkdownTool implements LocalTool {
     request.logger.warn.enqueue(new Error(`${name} failed during ${step} (${detail})`));
   }
 
-  // Both tools share one staging path and queue. Never trust a stage left by a previous operation.
+  async clearCache(): Promise<void> {
+    if (!this.#storage) return;
+    this.#storage.valid = false;
+    await rm(this.#storage.cache, { force: true });
+  }
+
+  // Only trust files populated by this instance. Edits always start from UserFiles.
   #access(storage: Storage, request: Context, transform?: (source: string) => string): Promise<string> {
-    const { files, name, stage } = storage;
+    const { files, name, cache } = storage;
     let step = 'UserFiles.read';
     const operation = storage.pending.then(async () => {
+      if (!transform && storage.valid) {
+        step = 'local cache read';
+        try {
+          return await readFile(cache, 'utf8');
+        } catch (error) {
+          storage.valid = false;
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+      }
+      step = 'UserFiles.read';
       const remote = await files.read(request, name);
       step = 'bundled Markdown read';
       const text = remote ?? await readFile(this.#source, 'utf8');
-      step = 'local staging write';
-      await writeFile(stage, text, { mode: 0o600 });
-      step = 'local staging read';
-      const current = await readFile(stage, 'utf8');
       if (remote === undefined) {
         step = 'UserFiles.write (initial overview)';
-        await files.write(request, name, current);
+        await files.write(request, name, text);
       }
-      if (!transform) return current;
+      if (!transform) {
+        step = 'local cache write';
+        await writeFile(cache, text, { mode: 0o600 });
+        storage.valid = true;
+        return text;
+      }
       step = 'curator edit';
-      const result = transform(current);
+      const result = transform(text);
       if (!result.isWellFormed() || Buffer.byteLength(result) > 40 * 1024) {
         throw new ToolInputError('Overview must be valid Unicode and fit in 40 KiB');
       }
-      step = 'local edit write';
-      await writeFile(stage, result);
-      step = 'local edit read';
-      const staged = await readFile(stage, 'utf8');
+      step = 'local cache invalidation';
+      await this.clearCache();
       step = 'UserFiles.write (curator update)';
-      await files.write(request, name, staged);
-      return staged;
+      await files.write(request, name, result);
+      return result;
     }).catch((error: unknown) => {
       if (!(error instanceof ToolInputError)) MarkdownTool.#warn(request, name, step, error);
       throw error;
-    }).finally(async () => {
-      try {
-        await rm(stage, { force: true });
-      } catch (error) {
-        MarkdownTool.#warn(request, name, 'local staging cleanup', error);
-      }
     });
     storage.pending = operation.then(() => {}, () => {});
     return operation;
