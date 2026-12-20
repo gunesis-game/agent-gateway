@@ -1,9 +1,9 @@
-# Project steering server
+# Gunesis
 
-## Scope
+## What Gunesis is
 
-Maintain Gunesis project documentation and agent guidance, and plan and track project activities.
+ToDo
 
-## Use
+## Current direction
 
-Read `project_overview` for the recorded project identity and direction before undertaking project work. Distinguish recorded direction from proposed changes.
+ToDo

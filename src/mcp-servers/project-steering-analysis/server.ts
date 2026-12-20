@@ -1,6 +1,5 @@
 import { McpServerContract } from '../../mcp-server-contract.ts';
-import { MarkdownTool } from '../../markdown-tool.ts';
-import type { Implementation, LocalTool } from '../../mcp-types.ts';
+import type { Implementation } from '../../mcp-types.ts';
 
 /** Analysis of Gunesis in the context of its tech stack research. */
 export default class ProjectSteeringAnalysis extends McpServerContract {
@@ -12,10 +11,7 @@ export default class ProjectSteeringAnalysis extends McpServerContract {
     description: 'Project analysis in the context of Gunesis tech stack research. Choose it to interpret '
       + 'findings, assess requirements, constraints, feasibility, alternatives, trade-offs and risks before design.',
   };
-  readonly instructions = 'Read overview first, then use the parent research context and project_analysis.';
-  protected readonly additionalTools: readonly LocalTool[] = [new MarkdownTool({
-    name: 'project_analysis',
-    title: 'Project analysis',
-    description: 'Returns recorded assessments of Gunesis requirements, constraints, feasibility, alternatives, trade-offs and risks as Markdown.',
-  }, new URL('./analysis.md', import.meta.url))];
+  readonly instructions = 'Read overview in the context of the parent research. Evaluate what '
+    + 'the evidence means for Gunesis, distinguish conclusions from assumptions, identify unresolved questions '
+    + 'and establish the implications for design without making design decisions.';
 }

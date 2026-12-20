@@ -6,7 +6,7 @@ export class OverviewTool extends MarkdownTool {
     super({
       name: 'overview',
       title: 'Server overview',
-      description: 'Returns this MCP server\'s purpose, scope and guidance as Markdown.',
+      description: 'Returns the recorded knowledge within this MCP server\'s context as Markdown.',
     }, new URL('./overview.md', serverFile));
   }
 }

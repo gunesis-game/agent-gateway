@@ -182,6 +182,25 @@ test('every server folder extends the contract and has an overview', async t => 
     await assert.rejects(overview.execute({ path: '/etc/passwd' }, {}), /take no arguments/);
   }
 
+  const markdownTool = new URL('../src/markdown-tool.ts', import.meta.url).href;
+  await folder('extended', `import { McpServerContract } from ${JSON.stringify(contract)};
+    import { MarkdownTool } from ${JSON.stringify(markdownTool)};
+    class ReferenceTool extends MarkdownTool {
+      constructor() {
+        super({ name: 'reference', title: 'Reference', description: 'Returns a separate reference document.' },
+          new URL('./reference.md', import.meta.url));
+      }
+    }
+    export default class extends McpServerContract {
+      info = { name: 'extended', version: '1.0.0', description: 'Extended server' };
+      additionalTools = [new ReferenceTool()];
+    }`, '# Extended overview');
+  await writeFile(join(directory, 'extended', 'reference.md'), '# Reference document');
+  const extended = (await McpServerTree.load(url)).find(server => server.info.name === 'extended')!;
+  assert.deepEqual(extended.tools.map(local => local.tool.name), ['overview', 'reference']);
+  assert.deepEqual(await extended.tools[1].execute({}, {}), { markdown: '# Reference document' });
+  await rm(join(directory, 'extended'), { recursive: true });
+
   const duplicate = { ...servers[0].tools[0].tool };
   assert.throws(() => new McpNode({
     info: servers[0].info,
@@ -258,10 +277,10 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const steeringEntry = discovered.result.structuredContent.servers[0];
   assert.equal(steeringEntry.instructions, `${steeringServer.instructions}\n\n${IMPACT_GUIDANCE}`);
   const steering = steeringEntry._meta[REF];
-  const discoverTools = async (args: JsonObject, folder: string, domainTool: string) => {
+  const readOverview = async (args: JsonObject, folder: string) => {
     const tools = (await call('discover', args)).structuredContent.tools;
-    assert.deepEqual(tools.map((tool: Tool) => tool.name), ['overview', domainTool]);
-    const [overview, domain] = tools;
+    assert.deepEqual(tools.map((tool: Tool) => tool.name), ['overview']);
+    const [overview] = tools;
     assert.deepEqual(overview.inputSchema, { type: 'object', properties: {}, additionalProperties: false });
     assert.deepEqual(overview.annotations, { readOnlyHint: true, openWorldHint: false });
     const read = await call('invoke', { reference: overview._meta[REF], arguments: {} });
@@ -270,28 +289,14 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
       markdown: await readFile(new URL(`../src/mcp-servers/${folder}/overview.md`, import.meta.url), 'utf8'),
     });
     assert.equal((await call('invoke', { reference: overview._meta[REF], arguments: { unexpected: true } })).isError, true);
-    return domain;
   };
-  const overview = await discoverTools({ child: steering }, 'project-steering', 'project_overview');
-  assert.equal(overview.name, 'project_overview');
-  const read = await call('invoke', { reference: overview._meta[REF], arguments: {} });
-  assert.equal(read.isError, false);
-  assert.deepEqual(read.structuredContent, {
-    markdown: await readFile(new URL('../src/mcp-servers/project-steering/project-overview.md', import.meta.url), 'utf8'),
-  });
+  await readOverview({ child: steering }, 'project-steering');
   // Research names project steering as its parent, so it is listed below it.
   const below = (await call('discover', { parent: steering })).structuredContent.servers;
   assert.deepEqual(below.map((server: JsonObject) => server.serverInfo), [researchServer.info]);
   assert.equal(below[0].instructions, `${researchServer.instructions}\n\n${IMPACT_GUIDANCE}`);
   assert(!JSON.stringify(below).includes(analysisServer.info.name));
-  const research = await discoverTools({ parent: steering, child: below[0]._meta[REF] }, 'project-steering-research', 'project_research');
-  assert.equal(research.name, 'project_research');
-  assert.equal(research.annotations.readOnlyHint, true);
-  const findings = await call('invoke', { reference: research._meta[REF], arguments: {} });
-  assert.equal(findings.isError, false);
-  assert.deepEqual(findings.structuredContent, {
-    markdown: await readFile(new URL('../src/mcp-servers/project-steering-research/research.md', import.meta.url), 'utf8'),
-  });
+  await readOverview({ parent: steering, child: below[0]._meta[REF] }, 'project-steering-research');
 
   // Analysis is in the context of research and can only be discovered as its direct child.
   const researchRef = below[0]._meta[REF];
@@ -301,14 +306,7 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   assert(!JSON.stringify(analyses).includes(designServer.info.name));
   const analysisRef = analyses[0]._meta[REF];
   assert.equal((await call('discover', { parent: steering, child: analysisRef })).isError, true);
-  const analysis = await discoverTools({ parent: researchRef, child: analysisRef }, 'project-steering-analysis', 'project_analysis');
-  assert.equal(analysis.name, 'project_analysis');
-  assert.equal(analysis.annotations.readOnlyHint, true);
-  const analysisRead = await call('invoke', { reference: analysis._meta[REF], arguments: {} });
-  assert.equal(analysisRead.isError, false);
-  assert.deepEqual(analysisRead.structuredContent, {
-    markdown: await readFile(new URL('../src/mcp-servers/project-steering-analysis/analysis.md', import.meta.url), 'utf8'),
-  });
+  await readOverview({ parent: researchRef, child: analysisRef }, 'project-steering-analysis');
 
   // Design is in the context of analysis, not a direct child of research.
   const designs = (await call('discover', { parent: analysisRef })).structuredContent.servers;
@@ -316,14 +314,7 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   assert.equal(designs[0].instructions, designServer.instructions);
   const designRef = designs[0]._meta[REF];
   assert.equal((await call('discover', { parent: researchRef, child: designRef })).isError, true);
-  const design = await discoverTools({ parent: analysisRef, child: designRef }, 'project-steering-design', 'project_design');
-  assert.equal(design.name, 'project_design');
-  assert.equal(design.annotations.readOnlyHint, true);
-  const designRead = await call('invoke', { reference: design._meta[REF], arguments: {} });
-  assert.equal(designRead.isError, false);
-  assert.deepEqual(designRead.structuredContent, {
-    markdown: await readFile(new URL('../src/mcp-servers/project-steering-design/design.md', import.meta.url), 'utf8'),
-  });
+  await readOverview({ parent: analysisRef, child: designRef }, 'project-steering-design');
 
   const unsupported = await send(rpc('tools/list', {}, { ...META, 'io.modelcontextprotocol/protocolVersion': '2020-01-01' }));
   assert.equal(unsupported.error.code, -32022);
