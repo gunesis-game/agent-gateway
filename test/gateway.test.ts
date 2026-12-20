@@ -278,20 +278,18 @@ test('curator preserves adjacent sections, isolates servers and persists concurr
   }
 });
 
-test('migration and edits fail closed and never restore a stale stage', async t => {
-  const folder = await mkdtemp(join(tmpdir(), 'gateway-migration-'));
+test('missing overviews use bundled Markdown and failed writes leave no staged edits', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'gateway-staging-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const files = userFiles();
   const create = await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url));
   const [overview, curator] = create(folder, files).find(s => s.info.name === 'gunesis-project-steering')!.tools;
   const name = 'project-steering.md';
-  const legacy = join(folder, 'overview-' + Buffer.from('project-steering').toString('hex') + '.md');
-  const original = '## Current direction\n\nSignal Tap\n';
-  await writeFile(legacy, original);
+  const original = await readFile(new URL('../src/mcp-servers/project-steering/overview.md', import.meta.url), 'utf8');
   const write = files.write;
   files.write = async () => { throw new Error('full'); };
   await assert.rejects(overview.execute({}, {}, context), /full/);
-  assert.equal(await readFile(legacy, 'utf8'), original);
+  assert.equal(await files.read(context, name), undefined);
   files.write = write;
   assert.deepEqual(await overview.execute({}, {}, context), { markdown: original });
   assert.equal(await files.read(context, name), original);

@@ -9,7 +9,6 @@ import type { JsonObject, LocalTool, Tool } from './mcp-types.ts';
 type Storage = {
   files: GatewayMarkdown;
   name: string;
-  legacy: string;
   stage: string;
   pending: Promise<void>;
 };
@@ -27,7 +26,6 @@ export abstract class MarkdownTool implements LocalTool {
     }
     return {
       files, name, pending: Promise.resolve(),
-      legacy: join(folder, 'overview-' + Buffer.from(server).toString('hex') + '.md'),
       stage: join(folder, name + '.stage'),
     };
   }
@@ -61,19 +59,13 @@ export abstract class MarkdownTool implements LocalTool {
 
   // Both tools share one staging path and queue. Never trust a stage left by a previous operation.
   #access(storage: Storage, request: Context, transform?: (source: string) => string): Promise<string> {
-    const { files, name, legacy, stage } = storage;
+    const { files, name, stage } = storage;
     const operation = storage.pending.then(async () => {
       const remote = await files.read(request, name);
-      const text = remote ?? await readFile(legacy, 'utf8').catch(error => {
-        if (error.code !== 'ENOENT') throw error;
-        return readFile(this.#source, 'utf8');
-      });
+      const text = remote ?? await readFile(this.#source, 'utf8');
       await writeFile(stage, text, { mode: 0o600 });
       const current = await readFile(stage, 'utf8');
-      if (remote === undefined) {
-        await files.write(request, name, current);
-        await rm(legacy, { force: true });
-      }
+      if (remote === undefined) await files.write(request, name, current);
       if (!transform) return current;
       const result = transform(current);
       if (!result.isWellFormed() || Buffer.byteLength(result) > 40 * 1024) {
