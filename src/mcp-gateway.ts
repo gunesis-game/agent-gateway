@@ -1,3 +1,4 @@
+import type { Context } from '../config/context.ts';
 import { ToolInputError } from './tool-input-error.ts';
 import { CapabilityReference } from './capability-reference.ts';
 import type { McpNode } from './mcp-node.ts';
@@ -66,8 +67,9 @@ export class McpGateway {
     return { jsonrpc: '2.0', id, error: { code, message, ...(data ? { data } : {}) } };
   }
 
-  async handle(request: McpRequest, user: string): Promise<RpcResponse> {
+  async handle(request: McpRequest, context: Context): Promise<RpcResponse> {
     const { id, params } = request;
+    const { user } = context.identity;
     const { info } = this.#root.server;
     const { instructions } = this.#root;
     // The spec asks servers to identify themselves on every response.
@@ -91,7 +93,7 @@ export class McpGateway {
         if (!args) return McpGateway.error(id, -32602, 'Tool arguments must be an object');
         if (params.name !== 'discover' && params.name !== 'invoke') return McpGateway.error(id, -32602, 'Unknown tool');
         try {
-          return result(params.name === 'discover' ? await this.#discover(user, args) : await this.#invoke(user, args));
+          return result(params.name === 'discover' ? await this.#discover(user, args) : await this.#invoke(context, args));
         } catch (error) {
           if (error instanceof ToolInputError) return result(this.#failure(error.message));
           return result(this.#failure('Capability unavailable or request could not be completed'));
@@ -144,19 +146,19 @@ export class McpGateway {
     return route.path;
   }
 
-  async #invoke(user: string, args: JsonObject): Promise<JsonObject> {
+  async #invoke(context: Context, args: JsonObject): Promise<JsonObject> {
     if (Object.keys(args).some(key => key !== 'reference' && key !== 'arguments')) {
       return this.#failure('Invalid invocation arguments');
     }
     const toolArgs = McpGateway.#object(args.arguments);
     if (!toolArgs) return this.#failure('Tool arguments must be an object');
-    const route = await this.#references.resolve(user, args.reference);
+    const route = await this.#references.resolve(context.identity.user, args.reference);
     if (!route) return this.#failure('Invalid or expired reference; discover again');
     if (route.tool === undefined) return this.#failure('This reference is for a server; pass it to discover');
     const target = this.#walk(route.path);
     const local = target?.node.tool(route.tool);
     if (!target || !local) return this.#failure('Tool no longer exists; discover again');
-    return this.#success(await local.execute(toolArgs, target.context));
+    return this.#success(await local.execute(toolArgs, target.context, context));
   }
 
   /** Finds the node at a path, with the context its ancestors added on the way. */

@@ -1,3 +1,4 @@
+import type { Context } from '../config/context.ts';
 import { ToolInputError } from './tool-input-error.ts';
 import { MarkdownTool } from './markdown-tool.ts';
 import type { JsonObject, Tool } from './mcp-types.ts';
@@ -20,11 +21,11 @@ export class CuratorTool extends MarkdownTool {
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
   };
 
-  override async execute(args: JsonObject): Promise<JsonObject> {
+  override async execute(args: JsonObject, _context: JsonObject, request: Context): Promise<JsonObject> {
     const { heading, markdown } = args;
     if (Object.keys(args).length !== 2 || typeof heading !== 'string' || !heading.trim()
       || typeof markdown !== 'string' || !markdown.trim()) throw new ToolInputError('Supply only heading and markdown as non-empty strings.');
-    await this.update(source => CuratorTool.#replace(source, heading, markdown));
+    await this.update(request, source => CuratorTool.#replace(source, heading, markdown));
     return { heading, updated: true };
   }
 

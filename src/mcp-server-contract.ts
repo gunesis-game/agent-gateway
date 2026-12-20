@@ -1,5 +1,5 @@
-import { basename, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import type { GatewayMarkdown } from './gateway-markdown.ts';
+import { MarkdownTool } from './markdown-tool.ts';
 import { CuratorTool } from './curator-tool.ts';
 import { OverviewTool } from './overview-tool.ts';
 import type { Implementation, LocalTool, McpServer } from './mcp-types.ts';
@@ -7,17 +7,18 @@ import type { Implementation, LocalTool, McpServer } from './mcp-types.ts';
 /** All discoverable servers inherit the standard overview and curator and may supply their own tools. */
 export abstract class McpServerContract implements McpServer {
   abstract readonly info: Implementation;
-  readonly #standard: readonly LocalTool[];
+  readonly overview: OverviewTool;
+  readonly #curator: CuratorTool;
   protected readonly additionalTools: readonly LocalTool[] = [];
 
-  constructor(serverFile: URL, folder: string) {
+  constructor(serverFile: URL, folder: string, files: GatewayMarkdown) {
     const source = new URL('./overview.md', serverFile);
-    const name = basename(fileURLToPath(new URL('.', serverFile)));
-    const saved = join(folder, 'overview-' + Buffer.from(name).toString('hex') + '.md');
-    this.#standard = [new OverviewTool(source, saved), new CuratorTool(source, saved)];
+    const storage = MarkdownTool.storage(source, folder, files);
+    this.overview = new OverviewTool(source, storage);
+    this.#curator = new CuratorTool(source, storage);
   }
 
   get tools(): readonly LocalTool[] {
-    return [...this.#standard, ...this.additionalTools];
+    return [this.overview, this.#curator, ...this.additionalTools];
   }
 }

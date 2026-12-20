@@ -1,3 +1,5 @@
+import type { GatewayMarkdown } from './gateway-markdown.ts';
+import type { StopContext } from '../config/stop-context.ts';
 import type { Context } from '../config/context.ts';
 import type { HubChannel } from '../config/hub-channel.ts';
 import type { GatewayData } from './gateway-data.ts';
@@ -28,15 +30,33 @@ const ROOT = {
 export class App implements HubChannel<'agent-gateway'> {
   readonly #gateway: McpGateway;
   readonly #messages: GatewayMessages;
+  readonly #servers: ReturnType<typeof createServers>;
+  readonly #active = new Set<Promise<Response>>();
+  #startup?: Promise<void>;
 
-  constructor(data: GatewayData, messages: GatewayMessages) {
+  constructor(data: GatewayData, messages: GatewayMessages, files: GatewayMarkdown) {
     this.#messages = messages;
     const key = new ReferenceKey(data.path);
-    const tree = McpServerTree.build(ROOT, createServers(data.path));
+    this.#servers = createServers(data.path, files);
+    const tree = McpServerTree.build(ROOT, this.#servers);
     this.#gateway = new McpGateway(tree, new CapabilityReference(() => key.get()));
   }
 
   async handle(context: Context): Promise<Response> {
+    const response = this.#respond(context);
+    this.#active.add(response);
+    try {
+      return await response;
+    } finally {
+      this.#active.delete(response);
+    }
+  }
+
+  async beforeStop(_context: StopContext): Promise<void> {
+    await Promise.allSettled(this.#active);
+  }
+
+  async #respond(context: Context): Promise<Response> {
     const state = await this.#messages.consume(context);
     // The channel is the only way in: the app's own address serves nothing.
     if (state === undefined) return new Response(null, { status: 404 });
@@ -45,6 +65,20 @@ export class App implements HubChannel<'agent-gateway'> {
     if (message.status !== 'ok') return Response.json(McpGateway.error(null, -32700, 'Parse error'));
     const parsed = McpGateway.parse(message.value);
     if ('response' in parsed) return Response.json(parsed.response);
-    return Response.json(await this.#gateway.handle(parsed.request, context.identity.user));
+    // UserFiles requires a live request context, unavailable in the constructor.
+    this.#startup ??= this.#restore(context);
+    await this.#startup;
+    return Response.json(await this.#gateway.handle(parsed.request, context));
+  }
+
+  // A storage failure on one node must not disable discovery or unrelated nodes.
+  async #restore(context: Context): Promise<void> {
+    await Promise.all(this.#servers.map(async server => {
+      try {
+        await server.overview.read(context);
+      } catch {
+        context.logger.warn.enqueue(new Error('Could not stage overview for ' + server.info.name));
+      }
+    }));
   }
 }

@@ -1,3 +1,4 @@
+import type { GatewayMarkdown } from './gateway-markdown.ts';
 import { readFile, readdir } from 'node:fs/promises';
 import { McpServerContract } from './mcp-server-contract.ts';
 import { McpNode } from './mcp-node.ts';
@@ -9,12 +10,12 @@ import type { McpServer } from './mcp-types.ts';
  */
 export class McpServerTree {
   /** Loads one server constructor from each folder in `directory`, in folder-name order. */
-  static async load(directory: URL): Promise<(dataPath: string) => McpServer[]> {
+  static async load(directory: URL): Promise<(dataPath: string, files: GatewayMarkdown) => (McpServerContract & McpServer)[]> {
     const folders = (await readdir(directory, { withFileTypes: true }))
       .filter(entry => entry.isDirectory())
       .map(entry => entry.name)
       .sort();
-    const factories: ((path: string) => McpServer)[] = [];
+    const factories: ((path: string, files: GatewayMarkdown) => McpServerContract)[] = [];
     for (const folder of folders) {
       const file = new URL(`${encodeURIComponent(folder)}/server.ts`, directory);
       let module: Record<string, unknown>;
@@ -35,10 +36,10 @@ export class McpServerTree {
       } catch (cause) {
         throw new Error(`MCP server folder ${folder} needs a non-empty overview.md`, { cause });
       }
-      const Constructor = Server as new (file: URL, path: string) => McpServerContract;
-      factories.push(path => new Constructor(file, path));
+      const Constructor = Server as new (file: URL, path: string, files: GatewayMarkdown) => McpServerContract;
+      factories.push((path, files) => new Constructor(file, path, files));
     }
-    return path => factories.map(create => create(path));
+    return (path, files) => factories.map(create => create(path, files));
   }
 
   /** Places every server below its `parent`, or below `root` when it names none. */

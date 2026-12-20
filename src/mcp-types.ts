@@ -1,3 +1,4 @@
+import type { Context } from '../config/context.ts';
 export type JsonObject = Record<string, unknown>;
 export type RequestId = string | number;
 export type McpRequest = {
@@ -20,7 +21,7 @@ export type Tool = JsonObject & {
 };
 export type LocalTool = {
   tool: Tool;
-  execute(arguments_: JsonObject, context: JsonObject): Promise<JsonObject>;
+  execute(arguments_: JsonObject, context: JsonObject, request: Context): Promise<JsonObject>;
 };
 /** MCP `Implementation`; `description` is required here so an agent can choose a server. */
 export type Implementation = {

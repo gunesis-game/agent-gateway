@@ -1,7 +1,11 @@
+import { App } from '../src/app.ts';
+import type { StopContext } from '../config/stop-context.ts';
+import type { Context } from '../config/context.ts';
+import type { GatewayMarkdown } from '../src/gateway-markdown.ts';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { readdir, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,6 +17,17 @@ import { McpNode } from '../src/mcp-node.ts';
 import { McpServerTree } from '../src/mcp-server-tree.ts';
 import { ReferenceKey } from '../src/reference-key.ts';
 import type { JsonObject, RpcResponse, Tool } from '../src/mcp-types.ts';
+
+const context = { identity: { user: 'alice' } } as Context;
+function userFiles(): GatewayMarkdown {
+  const contents = new Map<string, string>();
+  return {
+    async read(_, name) { return contents.get(name); },
+    async write(_, name, text) { contents.set(name, text); },
+    async list() { return [...contents.keys()]; },
+    async remove(_, name) { contents.delete(name); },
+  };
+}
 
 const VERSION = '2026-07-28';
 const REF = 'gunesis-game/agent-gateway/reference';
@@ -57,7 +72,7 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
   async function request(method: string, params: JsonObject = {}, user = 'alice'): Promise<RpcResponse> {
     const parsed = McpGateway.parse({ jsonrpc: '2.0', id: ++index, method, params: { _meta: META, ...params } });
     assert('request' in parsed);
-    return gateway.handle(parsed.request, user);
+    return gateway.handle(parsed.request, { identity: { user } } as Context);
   }
   const call = (name: string, args: JsonObject = {}, user = 'alice') =>
     request('tools/call', { name, arguments: args }, user);
@@ -170,7 +185,8 @@ test('every server folder extends the contract and has an overview', async t => 
   await folder('top', server('top'), '# Top overview');
   await writeFile(join(directory, 'notes.md'), 'Not a folder, so not a server.');
   const create = await McpServerTree.load(url);
-  const servers = create(directory);
+  const files = userFiles();
+  const servers = create(directory, files);
   assert.deepEqual(servers.map(server => [server.info.name, server.parent]), [['child', 'top'], ['top', undefined]]);
 
   for (const [index, name] of ['Child', 'Top'].entries()) {
@@ -179,8 +195,8 @@ test('every server folder extends the contract and has an overview', async t => 
     assert.equal(overview.tool.name, 'overview');
     assert.deepEqual(overview.tool.inputSchema, { type: 'object', properties: {}, additionalProperties: false });
     assert.deepEqual(overview.tool.annotations, { readOnlyHint: true, openWorldHint: false });
-    assert.deepEqual(await overview.execute({}, {}), { markdown: `# ${name} overview` });
-    await assert.rejects(overview.execute({ path: '/etc/passwd' }, {}), /take no arguments/);
+    assert.deepEqual(await overview.execute({}, {}, context), { markdown: `# ${name} overview` });
+    await assert.rejects(overview.execute({ path: '/etc/passwd' }, {}, context), /take no arguments/);
   }
 
   const markdownTool = new URL('../src/markdown-tool.ts', import.meta.url).href;
@@ -196,9 +212,9 @@ test('every server folder extends the contract and has an overview', async t => 
       additionalTools = [new ReferenceTool(new URL('./reference.md', import.meta.url))];
     }`, '# Extended overview');
   await writeFile(join(directory, 'extended', 'reference.md'), '# Reference document');
-  const extended = (await McpServerTree.load(url))(directory).find(server => server.info.name === 'extended')!;
+  const extended = (await McpServerTree.load(url))(directory, files).find(server => server.info.name === 'extended')!;
   assert.deepEqual(extended.tools.map(local => local.tool.name), ['overview', 'curator', 'reference']);
-  assert.deepEqual(await extended.tools[2].execute({}, {}), { markdown: '# Reference document' });
+  assert.deepEqual(await extended.tools[2].execute({}, {}, context), { markdown: '# Reference document' });
   await rm(join(directory, 'extended'), { recursive: true });
 
   const duplicate = { ...servers[0].tools[0].tool };
@@ -230,25 +246,29 @@ test('curator preserves adjacent sections, isolates servers and persists concurr
   const directory = await mkdtemp(join(tmpdir(), 'gateway-curator-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const create = await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url));
-  const servers = create(directory);
+  const files = userFiles();
+  const servers = create(directory, files);
   const research = servers.find(server => server.info.name === 'gunesis-project-steering-research')!;
   const [overview, curator] = research.tools;
-  const edit = (args: JsonObject) => curator.execute(args, {});
-  const original = await overview.execute({}, {});
+  const edit = (args: JsonObject) => curator.execute(args, {}, context);
+  const original = await overview.execute({}, {}, context);
   for (const args of [
     {}, { heading: 'Missing', markdown: 'x' }, { heading: 'Godot', markdown: ' ' },
     { heading: 'Godot', markdown: 'x', path: '../other' }, { heading: 'Godot', markdown: '## C++' },
     { heading: 'Godot', markdown: '~~~' }, { heading: 'Godot', markdown: 'x'.repeat(40960) },
   ]) await assert.rejects(edit(args));
-  assert.deepEqual(await overview.execute({}, {}), original);
+  assert.deepEqual(await overview.execute({}, {}, context), original);
   await Promise.all([
     edit({ heading: 'Godot', markdown: '### Notes\n~~~\n## C++\n~~~' }),
     edit({ heading: 'C++', markdown: 'New findings' }),
   ]);
-  const restored = create(directory);
+  assert.equal((await files.list(context)).length, 1);
+  const fresh = await mkdtemp(join(tmpdir(), 'gateway-fresh-'));
+  t.after(() => rm(fresh, { recursive: true, force: true }));
+  const restored = create(fresh, files);
   for (const server of restored) {
     const [read] = server.tools;
-    const { markdown } = await read.execute({}, {});
+    const { markdown } = await read.execute({}, {}, context);
     if (server.info.name === research.info.name) {
       assert.equal(String(markdown).replaceAll('\r\n', '\n'),
         '# Gunesis tech stack research\n\n## Godot\n\n### Notes\n~~~\n## C++\n~~~\n\n## C++\n\nNew findings\n');
@@ -256,6 +276,61 @@ test('curator preserves adjacent sections, isolates servers and persists concurr
       assert(!String(markdown).includes('New findings'));
     }
   }
+});
+
+test('migration and edits fail closed and never restore a stale stage', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'gateway-migration-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const files = userFiles();
+  const create = await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url));
+  const [overview, curator] = create(folder, files).find(s => s.info.name === 'gunesis-project-steering')!.tools;
+  const name = 'project-steering.md';
+  const legacy = join(folder, 'overview-' + Buffer.from('project-steering').toString('hex') + '.md');
+  const original = '## Current direction\n\nSignal Tap\n';
+  await writeFile(legacy, original);
+  const write = files.write;
+  files.write = async () => { throw new Error('full'); };
+  await assert.rejects(overview.execute({}, {}, context), /full/);
+  assert.equal(await readFile(legacy, 'utf8'), original);
+  files.write = write;
+  assert.deepEqual(await overview.execute({}, {}, context), { markdown: original });
+  assert.equal(await files.read(context, name), original);
+  assert.deepEqual(await readdir(folder), []);
+  files.write = async () => { throw new Error('offline'); };
+  await assert.rejects(curator.execute({ heading: 'Current direction', markdown: 'lost' }, {}, context), /offline/);
+  assert.equal(await files.read(context, name), original);
+  assert.deepEqual(await readdir(folder), []);
+  await writeFile(join(folder, name + '.stage'), 'interrupted');
+  await write(context, name, 'Remote revision');
+  assert.deepEqual(await overview.execute({}, {}, context), { markdown: 'Remote revision' });
+  assert.deepEqual(await readdir(folder), []);
+});
+
+test('planned stop drains in-flight startup uploads for every server', async t => {
+  const path = await mkdtemp(join(tmpdir(), 'gateway-stop-'));
+  t.after(() => rm(path, { recursive: true, force: true }));
+  const files = userFiles();
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const write = files.write;
+  files.write = async (request, name, text) => {
+    assert.equal(request, context);
+    started.resolve();
+    await release.promise;
+    await write(request, name, text);
+  };
+  const state = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: META } });
+  const app = new App({ path }, { async consume() { return state; } }, files);
+  const response = app.handle(context);
+  await started.promise;
+  let stopped = false;
+  const stop = app.beforeStop({} as StopContext).then(() => { stopped = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stopped, false);
+  release.resolve();
+  await Promise.all([response, stop]);
+  assert.equal((await files.list(context)).length, 4);
+  assert.deepEqual(await readdir(path), []);
 });
 
 test('references reject tampering, wrong identity, and expiry', async () => {
@@ -295,7 +370,7 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const rpc = (method: string, params: JsonObject = {}, meta: JsonObject = META) =>
     JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: meta } });
 
-  const loaded = (await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url)))(dataDir);
+  const loaded = (await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url)))(dataDir, userFiles());
   const findServer = (name: string) => loaded.find(server => server.info.name === name)!;
   const steeringServer = findServer('gunesis-project-steering');
   const researchServer = findServer('gunesis-project-steering-research');
