@@ -73,12 +73,7 @@ export class App implements HubChannel<'agent-gateway'> {
 
   // A storage failure on one node must not disable discovery or unrelated nodes.
   async #restore(context: Context): Promise<void> {
-    await Promise.all(this.#servers.map(async server => {
-      try {
-        await server.overview.read(context);
-      } catch {
-        context.logger.warn.enqueue(new Error('Could not stage overview for ' + server.info.name));
-      }
-    }));
+    // MarkdownTool logs failures at the operation that failed.
+    await Promise.allSettled(this.#servers.map(server => server.overview.read(context)));
   }
 }

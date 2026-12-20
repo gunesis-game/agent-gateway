@@ -278,7 +278,32 @@ test('curator preserves adjacent sections, isolates servers and persists concurr
   }
 });
 
+function captureWarnings(warnings: string[]): Context {
+  const warn = { enqueue(error: Error) { warnings.push(error.message); } };
+  return { ...context, logger: { warn } } as Context;
+}
+
+test('startup reports a failed UserFiles read once and restores the other nodes', async t => {
+  const path = await mkdtemp(join(tmpdir(), 'gateway-restore-'));
+  t.after(() => rm(path, { recursive: true, force: true }));
+  const warnings: string[] = [];
+  const request = captureWarnings(warnings);
+  const files = userFiles();
+  const read = files.read;
+  files.read = async (ctx, name) => {
+    if (name === 'project-steering.md') throw Object.assign(new Error('private'), { reason: 'not-allowed' });
+    return read(ctx, name);
+  };
+  const state = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: META } });
+  const app = new App({ path }, { async consume() { return state; } }, files);
+  assert.equal((await app.handle(request)).status, 200);
+  assert.equal((await files.list(request)).length, 3);
+  assert.deepEqual(warnings, ['project-steering.md failed during UserFiles.read (not-allowed)']);
+});
+
 test('missing overviews use bundled Markdown and failed writes leave no staged edits', async t => {
+  const warnings: string[] = [];
+  const context = captureWarnings(warnings);
   const folder = await mkdtemp(join(tmpdir(), 'gateway-staging-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const files = userFiles();
@@ -287,21 +312,29 @@ test('missing overviews use bundled Markdown and failed writes leave no staged e
   const name = 'project-steering.md';
   const original = await readFile(new URL('../src/mcp-servers/project-steering/overview.md', import.meta.url), 'utf8');
   const write = files.write;
-  files.write = async () => { throw new Error('full'); };
+  files.write = async () => { throw Object.assign(new Error('full'), { reason: 'full' }); };
   await assert.rejects(overview.execute({}, {}, context), /full/);
   assert.equal(await files.read(context, name), undefined);
   files.write = write;
   assert.deepEqual(await overview.execute({}, {}, context), { markdown: original });
   assert.equal(await files.read(context, name), original);
   assert.deepEqual(await readdir(folder), []);
-  files.write = async () => { throw new Error('offline'); };
+  files.write = async () => { throw Object.assign(new Error('offline'), { reason: 'unavailable' }); };
   await assert.rejects(curator.execute({ heading: 'Current direction', markdown: 'lost' }, {}, context), /offline/);
+  await assert.rejects(curator.execute({ heading: 'Missing', markdown: 'lost' }, {}, context), /Section not found/);
+  assert.deepEqual(warnings, [
+    'project-steering.md failed during UserFiles.write (initial overview) (full)',
+    'project-steering.md failed during UserFiles.write (curator update) (unavailable)',
+  ]);
   assert.equal(await files.read(context, name), original);
   assert.deepEqual(await readdir(folder), []);
   await writeFile(join(folder, name + '.stage'), 'interrupted');
   await write(context, name, 'Remote revision');
   assert.deepEqual(await overview.execute({}, {}, context), { markdown: 'Remote revision' });
   assert.deepEqual(await readdir(folder), []);
+  const missing = create(join(folder, 'missing'), files).find(s => s.info.name === 'gunesis-project-steering')!;
+  await assert.rejects(missing.overview.read(context), { code: 'ENOENT' });
+  assert.equal(warnings.at(-1), 'project-steering.md failed during local staging write (ENOENT)');
 });
 
 test('planned stop drains in-flight startup uploads for every server', async t => {
