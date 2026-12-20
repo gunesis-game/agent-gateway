@@ -1,10 +1,11 @@
-import { readdir } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
+import { McpServerContract } from './mcp-server-contract.ts';
 import { McpNode } from './mcp-node.ts';
 import type { McpServer } from './mcp-types.ts';
 
 /**
  * Builds the gateway tree from the server folders. Each folder in the directory holds `server.ts`, whose only
- * export is a default class that implements `McpServer`; its `parent` places it in the tree.
+ * export is a default class that extends `McpServerContract`; its `parent` places it in the tree.
  */
 export class McpServerTree {
   /** Creates one server from each folder in `directory`, in folder-name order. */
@@ -24,9 +25,18 @@ export class McpServerTree {
       }
       const Server = module.default;
       if (Object.keys(module).join() !== 'default' || typeof Server !== 'function') {
-        throw new Error(`${folder}/server.ts must export only a default class that implements McpServer`);
+        throw new Error(`${folder}/server.ts must export only a default class that extends McpServerContract`);
       }
-      servers.push(new (Server as new () => McpServer)());
+      const server = new (Server as new (file: URL) => McpServerContract)(file);
+      if (!(server instanceof McpServerContract)) {
+        throw new Error(`${folder}/server.ts must extend McpServerContract`);
+      }
+      try {
+        if (!(await readFile(new URL('./overview.md', file), 'utf8')).trim()) throw new Error('Empty overview');
+      } catch (cause) {
+        throw new Error(`MCP server folder ${folder} needs a non-empty overview.md`, { cause });
+      }
+      servers.push(server);
     }
     return servers;
   }

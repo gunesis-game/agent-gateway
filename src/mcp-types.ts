@@ -31,7 +31,7 @@ export type Implementation = {
   websiteUrl?: string;
   icons?: JsonObject[];
 };
-/** What one MCP server in src/mcp-servers/<folder>/server.ts is and does. */
+/** Runtime shape of a tree node, including the gateway root. Discoverable servers extend McpServerContract. */
 export type McpServer = {
   readonly info: Implementation;
   /** The `info.name` of the server this one sits below; omitted, it sits directly below the gateway. */

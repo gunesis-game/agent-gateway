@@ -50,6 +50,8 @@ This project is an app under the [cf-infra-app](https://github.com/gunesis-game/
 
 ## MCP server context and tool contracts
 
+- Every discoverable server extends `McpServerContract`, which provides the reserved `overview` tool automatically. Put its server-level purpose, scope and guidance in the server folder's non-empty `overview.md`. Declare other tools in `additionalTools`; use or extend `MarkdownTool` for read-only Markdown tools, and implement `LocalTool` for other tools.
+
 - A child MCP server is, by definition, in the context of its parent. The server's `parent` property expresses that relationship. At the protocol level, server descriptions and instructions may acknowledge the parent, explain the relationship and guide agents in using that context.
 - Each tool has a contract scoped to its own server's responsibility. Tool definitions, implementations and returned content must not depend on, direct agents to, or cross-reference tools of another MCP server merely because the servers are related as parent and child.
 - A Markdown document returned by a tool is contractual content at that server's level. It must stand on its own within that context: do not quote, duplicate, paraphrase, summarize or link to contractual Markdown belonging to another server's tool.

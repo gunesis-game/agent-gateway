@@ -11,10 +11,6 @@ import { JsonMessage } from '../src/json-message.ts';
 import { McpGateway } from '../src/mcp-gateway.ts';
 import { McpNode } from '../src/mcp-node.ts';
 import { McpServerTree } from '../src/mcp-server-tree.ts';
-import ProjectSteering from '../src/mcp-servers/project-steering/server.ts';
-import ProjectSteeringResearch from '../src/mcp-servers/project-steering-research/server.ts';
-import ProjectSteeringAnalysis from '../src/mcp-servers/project-steering-analysis/server.ts';
-import ProjectSteeringDesign from '../src/mcp-servers/project-steering-design/server.ts';
 import { ReferenceKey } from '../src/reference-key.ts';
 import type { JsonObject, RpcResponse, Tool } from '../src/mcp-types.ts';
 
@@ -154,19 +150,53 @@ test('each server sits below the parent it names, or below the gateway', () => {
   assert.throws(() => McpServerTree.build(root, [server('agent-gateway')]), /Duplicate/);
 });
 
-test('every server folder holds a server.ts that exports only a default class', async t => {
+test('every server folder extends the contract and has an overview', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'gateway-servers-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const url = pathToFileURL(directory + '/');
-  const folder = async (name: string, source?: string) => {
+  const contract = new URL('../src/mcp-server-contract.ts', import.meta.url).href;
+  const folder = async (name: string, source?: string, overview?: string) => {
     await mkdir(join(directory, name));
     if (source !== undefined) await writeFile(join(directory, name, 'server.ts'), source);
+    if (overview !== undefined) await writeFile(join(directory, name, 'overview.md'), overview);
   };
-  await folder('child', `export default class { info = { name: 'child', version: '1.0.0', description: 'C' }; parent = 'top'; tools = []; }`);
-  await folder('top', `export default class { info = { name: 'top', version: '1.0.0', description: 'T' }; tools = []; }`);
+  const server = (name: string, parent?: string) =>
+    `import { McpServerContract } from ${JSON.stringify(contract)};
+    export default class extends McpServerContract {
+      info = { name: ${JSON.stringify(name)}, version: '1.0.0', description: 'A server' };
+      parent = ${JSON.stringify(parent)};
+    }`;
+  await folder('child', server('child', 'top'), '# Child overview');
+  await folder('top', server('top'), '# Top overview');
   await writeFile(join(directory, 'notes.md'), 'Not a folder, so not a server.');
   const servers = await McpServerTree.load(url);
   assert.deepEqual(servers.map(server => [server.info.name, server.parent]), [['child', 'top'], ['top', undefined]]);
+
+  for (const [index, name] of ['Child', 'Top'].entries()) {
+    const [overview] = servers[index].tools;
+    assert.equal(servers[index].tools.length, 1);
+    assert.equal(overview.tool.name, 'overview');
+    assert.deepEqual(overview.tool.inputSchema, { type: 'object', properties: {}, additionalProperties: false });
+    assert.deepEqual(overview.tool.annotations, { readOnlyHint: true, openWorldHint: false });
+    assert.deepEqual(await overview.execute({}, {}), { markdown: `# ${name} overview` });
+    await assert.rejects(overview.execute({ path: '/etc/passwd' }, {}), /take no arguments/);
+  }
+
+  const duplicate = { ...servers[0].tools[0].tool };
+  assert.throws(() => new McpNode({
+    info: servers[0].info,
+    tools: [servers[0].tools[0], { tool: duplicate, async execute() { return {}; } }],
+  }), /duplicate tool name/);
+
+  await folder('missing-overview', server('missing-overview'));
+  await assert.rejects(McpServerTree.load(url), /missing-overview needs a non-empty overview.md/);
+  await writeFile(join(directory, 'missing-overview', 'overview.md'), '  ');
+  await assert.rejects(McpServerTree.load(url), /missing-overview needs a non-empty overview.md/);
+  await rm(join(directory, 'missing-overview'), { recursive: true });
+
+  await folder('not-a-contract', 'export default class {}', '# Overview');
+  await assert.rejects(McpServerTree.load(url), /must extend McpServerContract/);
+  await rm(join(directory, 'not-a-contract'), { recursive: true });
 
   await folder('empty');
   await assert.rejects(McpServerTree.load(url), /empty needs a loadable server\.ts/);
@@ -214,27 +244,47 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const rpc = (method: string, params: JsonObject = {}, meta: JsonObject = META) =>
     JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: meta } });
 
+  const loaded = await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url));
+  const findServer = (name: string) => loaded.find(server => server.info.name === name)!;
+  const steeringServer = findServer('gunesis-project-steering');
+  const researchServer = findServer('gunesis-project-steering-research');
+  const analysisServer = findServer('gunesis-project-steering-analysis');
+  const designServer = findServer('gunesis-project-steering-design');
   const list = await send(rpc('tools/list'));
   assert.deepEqual(list.result.tools.map((tool: Tool) => tool.name), ['discover', 'invoke']);
   const discovered = await send(rpc('tools/call', { name: 'discover', arguments: {} }));
-  assert.deepEqual(discovered.result.structuredContent.servers.map((server: JsonObject) => server.serverInfo), [new ProjectSteering().info]);
+  assert.deepEqual(discovered.result.structuredContent.servers.map((server: JsonObject) => server.serverInfo), [steeringServer.info]);
   const call = async (name: string, args: JsonObject) => (await send(rpc('tools/call', { name, arguments: args }))).result;
   const steeringEntry = discovered.result.structuredContent.servers[0];
-  assert.equal(steeringEntry.instructions, `${new ProjectSteering().instructions}\n\n${IMPACT_GUIDANCE}`);
+  assert.equal(steeringEntry.instructions, `${steeringServer.instructions}\n\n${IMPACT_GUIDANCE}`);
   const steering = steeringEntry._meta[REF];
-  const [overview] = (await call('discover', { child: steering })).structuredContent.tools;
+  const discoverTools = async (args: JsonObject, folder: string, domainTool: string) => {
+    const tools = (await call('discover', args)).structuredContent.tools;
+    assert.deepEqual(tools.map((tool: Tool) => tool.name), ['overview', domainTool]);
+    const [overview, domain] = tools;
+    assert.deepEqual(overview.inputSchema, { type: 'object', properties: {}, additionalProperties: false });
+    assert.deepEqual(overview.annotations, { readOnlyHint: true, openWorldHint: false });
+    const read = await call('invoke', { reference: overview._meta[REF], arguments: {} });
+    assert.equal(read.isError, false);
+    assert.deepEqual(read.structuredContent, {
+      markdown: await readFile(new URL(`../src/mcp-servers/${folder}/overview.md`, import.meta.url), 'utf8'),
+    });
+    assert.equal((await call('invoke', { reference: overview._meta[REF], arguments: { unexpected: true } })).isError, true);
+    return domain;
+  };
+  const overview = await discoverTools({ child: steering }, 'project-steering', 'project_overview');
   assert.equal(overview.name, 'project_overview');
   const read = await call('invoke', { reference: overview._meta[REF], arguments: {} });
   assert.equal(read.isError, false);
   assert.deepEqual(read.structuredContent, {
-    markdown: await readFile(new URL('../src/mcp-servers/project-steering/overview.md', import.meta.url), 'utf8'),
+    markdown: await readFile(new URL('../src/mcp-servers/project-steering/project-overview.md', import.meta.url), 'utf8'),
   });
   // Research names project steering as its parent, so it is listed below it.
   const below = (await call('discover', { parent: steering })).structuredContent.servers;
-  assert.deepEqual(below.map((server: JsonObject) => server.serverInfo), [new ProjectSteeringResearch().info]);
-  assert.equal(below[0].instructions, `${new ProjectSteeringResearch().instructions}\n\n${IMPACT_GUIDANCE}`);
-  assert(!JSON.stringify(below).includes(new ProjectSteeringAnalysis().info.name));
-  const [research] = (await call('discover', { parent: steering, child: below[0]._meta[REF] })).structuredContent.tools;
+  assert.deepEqual(below.map((server: JsonObject) => server.serverInfo), [researchServer.info]);
+  assert.equal(below[0].instructions, `${researchServer.instructions}\n\n${IMPACT_GUIDANCE}`);
+  assert(!JSON.stringify(below).includes(analysisServer.info.name));
+  const research = await discoverTools({ parent: steering, child: below[0]._meta[REF] }, 'project-steering-research', 'project_research');
   assert.equal(research.name, 'project_research');
   assert.equal(research.annotations.readOnlyHint, true);
   const findings = await call('invoke', { reference: research._meta[REF], arguments: {} });
@@ -246,12 +296,12 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   // Analysis is in the context of research and can only be discovered as its direct child.
   const researchRef = below[0]._meta[REF];
   const analyses = (await call('discover', { parent: researchRef })).structuredContent.servers;
-  assert.deepEqual(analyses.map((server: JsonObject) => server.serverInfo), [new ProjectSteeringAnalysis().info]);
-  assert.equal(analyses[0].instructions, `${new ProjectSteeringAnalysis().instructions}\n\n${IMPACT_GUIDANCE}`);
-  assert(!JSON.stringify(analyses).includes(new ProjectSteeringDesign().info.name));
+  assert.deepEqual(analyses.map((server: JsonObject) => server.serverInfo), [analysisServer.info]);
+  assert.equal(analyses[0].instructions, `${analysisServer.instructions}\n\n${IMPACT_GUIDANCE}`);
+  assert(!JSON.stringify(analyses).includes(designServer.info.name));
   const analysisRef = analyses[0]._meta[REF];
   assert.equal((await call('discover', { parent: steering, child: analysisRef })).isError, true);
-  const [analysis] = (await call('discover', { parent: researchRef, child: analysisRef })).structuredContent.tools;
+  const analysis = await discoverTools({ parent: researchRef, child: analysisRef }, 'project-steering-analysis', 'project_analysis');
   assert.equal(analysis.name, 'project_analysis');
   assert.equal(analysis.annotations.readOnlyHint, true);
   const analysisRead = await call('invoke', { reference: analysis._meta[REF], arguments: {} });
@@ -262,11 +312,11 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
 
   // Design is in the context of analysis, not a direct child of research.
   const designs = (await call('discover', { parent: analysisRef })).structuredContent.servers;
-  assert.deepEqual(designs.map((server: JsonObject) => server.serverInfo), [new ProjectSteeringDesign().info]);
-  assert.equal(designs[0].instructions, new ProjectSteeringDesign().instructions);
+  assert.deepEqual(designs.map((server: JsonObject) => server.serverInfo), [designServer.info]);
+  assert.equal(designs[0].instructions, designServer.instructions);
   const designRef = designs[0]._meta[REF];
   assert.equal((await call('discover', { parent: researchRef, child: designRef })).isError, true);
-  const [design] = (await call('discover', { parent: analysisRef, child: designRef })).structuredContent.tools;
+  const design = await discoverTools({ parent: analysisRef, child: designRef }, 'project-steering-design', 'project_design');
   assert.equal(design.name, 'project_design');
   assert.equal(design.annotations.readOnlyHint, true);
   const designRead = await call('invoke', { reference: design._meta[REF], arguments: {} });
