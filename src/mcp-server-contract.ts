@@ -1,5 +1,6 @@
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CuratorTool } from './curator-tool.ts';
-import { OverviewDocument } from './overview-document.ts';
 import { OverviewTool } from './overview-tool.ts';
 import type { Implementation, LocalTool, McpServer } from './mcp-types.ts';
 
@@ -10,8 +11,10 @@ export abstract class McpServerContract implements McpServer {
   protected readonly additionalTools: readonly LocalTool[] = [];
 
   constructor(serverFile: URL, folder: string) {
-    const document = new OverviewDocument(serverFile, folder);
-    this.#standard = [new OverviewTool(document), new CuratorTool(document)];
+    const source = new URL('./overview.md', serverFile);
+    const name = basename(fileURLToPath(new URL('.', serverFile)));
+    const saved = join(folder, 'overview-' + Buffer.from(name).toString('hex') + '.md');
+    this.#standard = [new OverviewTool(source, saved), new CuratorTool(source, saved)];
   }
 
   get tools(): readonly LocalTool[] {

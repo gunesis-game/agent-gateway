@@ -187,14 +187,13 @@ test('every server folder extends the contract and has an overview', async t => 
   await folder('extended', `import { McpServerContract } from ${JSON.stringify(contract)};
     import { MarkdownTool } from ${JSON.stringify(markdownTool)};
     class ReferenceTool extends MarkdownTool {
-      constructor() {
-        super({ name: 'reference', title: 'Reference', description: 'Returns a separate reference document.' },
-          new URL('./reference.md', import.meta.url));
-      }
+      tool = ReferenceTool.readOnly({
+        name: 'reference', title: 'Reference', description: 'Returns a separate reference document.',
+      });
     }
     export default class extends McpServerContract {
       info = { name: 'extended', version: '1.0.0', description: 'Extended server' };
-      additionalTools = [new ReferenceTool()];
+      additionalTools = [new ReferenceTool(new URL('./reference.md', import.meta.url))];
     }`, '# Extended overview');
   await writeFile(join(directory, 'extended', 'reference.md'), '# Reference document');
   const extended = (await McpServerTree.load(url))(directory).find(server => server.info.name === 'extended')!;
