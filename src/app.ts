@@ -9,7 +9,8 @@ import { McpServerTree } from './mcp-server-tree.ts';
 import { ReferenceKey } from './reference-key.ts';
 
 // Each folder in src/mcp-servers/ is one MCP server; its own parent setting places it in the tree.
-const TREE = McpServerTree.build({
+const createServers = await McpServerTree.load(new URL('./mcp-servers/', import.meta.url));
+const ROOT = {
   info: {
     name: 'agent-gateway',
     title: 'Agent gateway',
@@ -21,7 +22,7 @@ const TREE = McpServerTree.build({
     + 'discover with parent set to a server\'s reference to list its own child servers, or with parent and '
     + 'child set to list the child\'s tools. Call invoke with a tool\'s reference and its arguments.',
   tools: [],
-}, await McpServerTree.load(new URL('./mcp-servers/', import.meta.url)));
+};
 
 /** MCP over the 'agent-gateway' hub channel: each message is one JSON-RPC request, and the answer its response. */
 export class App implements HubChannel<'agent-gateway'> {
@@ -31,7 +32,8 @@ export class App implements HubChannel<'agent-gateway'> {
   constructor(data: GatewayData, messages: GatewayMessages) {
     this.#messages = messages;
     const key = new ReferenceKey(data.path);
-    this.#gateway = new McpGateway(TREE, new CapabilityReference(() => key.get()));
+    const tree = McpServerTree.build(ROOT, createServers(data.path));
+    this.#gateway = new McpGateway(tree, new CapabilityReference(() => key.get()));
   }
 
   async handle(context: Context): Promise<Response> {

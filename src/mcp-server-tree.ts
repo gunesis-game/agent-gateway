@@ -8,13 +8,13 @@ import type { McpServer } from './mcp-types.ts';
  * export is a default class that extends `McpServerContract`; its `parent` places it in the tree.
  */
 export class McpServerTree {
-  /** Creates one server from each folder in `directory`, in folder-name order. */
-  static async load(directory: URL): Promise<McpServer[]> {
+  /** Loads one server constructor from each folder in `directory`, in folder-name order. */
+  static async load(directory: URL): Promise<(dataPath: string) => McpServer[]> {
     const folders = (await readdir(directory, { withFileTypes: true }))
       .filter(entry => entry.isDirectory())
       .map(entry => entry.name)
       .sort();
-    const servers: McpServer[] = [];
+    const factories: ((path: string) => McpServer)[] = [];
     for (const folder of folders) {
       const file = new URL(`${encodeURIComponent(folder)}/server.ts`, directory);
       let module: Record<string, unknown>;
@@ -27,8 +27,7 @@ export class McpServerTree {
       if (Object.keys(module).join() !== 'default' || typeof Server !== 'function') {
         throw new Error(`${folder}/server.ts must export only a default class that extends McpServerContract`);
       }
-      const server = new (Server as new (file: URL) => McpServerContract)(file);
-      if (!(server instanceof McpServerContract)) {
+      if (!(Server.prototype instanceof McpServerContract)) {
         throw new Error(`${folder}/server.ts must extend McpServerContract`);
       }
       try {
@@ -36,9 +35,10 @@ export class McpServerTree {
       } catch (cause) {
         throw new Error(`MCP server folder ${folder} needs a non-empty overview.md`, { cause });
       }
-      servers.push(server);
+      const Constructor = Server as new (file: URL, path: string) => McpServerContract;
+      factories.push(path => new Constructor(file, path));
     }
-    return servers;
+    return path => factories.map(create => create(path));
   }
 
   /** Places every server below its `parent`, or below `root` when it names none. */

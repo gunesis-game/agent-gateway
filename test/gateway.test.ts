@@ -169,12 +169,13 @@ test('every server folder extends the contract and has an overview', async t => 
   await folder('child', server('child', 'top'), '# Child overview');
   await folder('top', server('top'), '# Top overview');
   await writeFile(join(directory, 'notes.md'), 'Not a folder, so not a server.');
-  const servers = await McpServerTree.load(url);
+  const create = await McpServerTree.load(url);
+  const servers = create(directory);
   assert.deepEqual(servers.map(server => [server.info.name, server.parent]), [['child', 'top'], ['top', undefined]]);
 
   for (const [index, name] of ['Child', 'Top'].entries()) {
     const [overview] = servers[index].tools;
-    assert.equal(servers[index].tools.length, 1);
+    assert.equal(servers[index].tools.length, 2);
     assert.equal(overview.tool.name, 'overview');
     assert.deepEqual(overview.tool.inputSchema, { type: 'object', properties: {}, additionalProperties: false });
     assert.deepEqual(overview.tool.annotations, { readOnlyHint: true, openWorldHint: false });
@@ -196,9 +197,9 @@ test('every server folder extends the contract and has an overview', async t => 
       additionalTools = [new ReferenceTool()];
     }`, '# Extended overview');
   await writeFile(join(directory, 'extended', 'reference.md'), '# Reference document');
-  const extended = (await McpServerTree.load(url)).find(server => server.info.name === 'extended')!;
-  assert.deepEqual(extended.tools.map(local => local.tool.name), ['overview', 'reference']);
-  assert.deepEqual(await extended.tools[1].execute({}, {}), { markdown: '# Reference document' });
+  const extended = (await McpServerTree.load(url))(directory).find(server => server.info.name === 'extended')!;
+  assert.deepEqual(extended.tools.map(local => local.tool.name), ['overview', 'curator', 'reference']);
+  assert.deepEqual(await extended.tools[2].execute({}, {}), { markdown: '# Reference document' });
   await rm(join(directory, 'extended'), { recursive: true });
 
   const duplicate = { ...servers[0].tools[0].tool };
@@ -224,6 +225,38 @@ test('every server folder extends the contract and has an overview', async t => 
   await assert.rejects(McpServerTree.load(url), /must export only a default class/);
   await writeFile(join(directory, 'named', 'server.ts'), `export default class {}\nexport const extra = 1;`);
   await assert.rejects(McpServerTree.load(url), /must export only a default class/);
+});
+
+test('curator preserves adjacent sections, isolates servers and persists concurrent edits', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'gateway-curator-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const create = await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url));
+  const servers = create(directory);
+  const research = servers.find(server => server.info.name === 'gunesis-project-steering-research')!;
+  const [overview, curator] = research.tools;
+  const edit = (args: JsonObject) => curator.execute(args, {});
+  const original = await overview.execute({}, {});
+  for (const args of [
+    {}, { heading: 'Missing', markdown: 'x' }, { heading: 'Godot', markdown: ' ' },
+    { heading: 'Godot', markdown: 'x', path: '../other' }, { heading: 'Godot', markdown: '## C++' },
+    { heading: 'Godot', markdown: '~~~' }, { heading: 'Godot', markdown: 'x'.repeat(40960) },
+  ]) await assert.rejects(edit(args));
+  assert.deepEqual(await overview.execute({}, {}), original);
+  await Promise.all([
+    edit({ heading: 'Godot', markdown: '### Notes\n~~~\n## C++\n~~~' }),
+    edit({ heading: 'C++', markdown: 'New findings' }),
+  ]);
+  const restored = create(directory);
+  for (const server of restored) {
+    const [read] = server.tools;
+    const { markdown } = await read.execute({}, {});
+    if (server.info.name === research.info.name) {
+      assert.equal(String(markdown).replaceAll('\r\n', '\n'),
+        '# Gunesis tech stack research\n\n## Godot\n\n### Notes\n~~~\n## C++\n~~~\n\n## C++\n\nNew findings\n');
+    } else {
+      assert(!String(markdown).includes('New findings'));
+    }
+  }
 });
 
 test('references reject tampering, wrong identity, and expiry', async () => {
@@ -263,7 +296,7 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const rpc = (method: string, params: JsonObject = {}, meta: JsonObject = META) =>
     JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: meta } });
 
-  const loaded = await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url));
+  const loaded = (await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url)))(dataDir);
   const findServer = (name: string) => loaded.find(server => server.info.name === name)!;
   const steeringServer = findServer('gunesis-project-steering');
   const researchServer = findServer('gunesis-project-steering-research');
@@ -279,7 +312,7 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const steering = steeringEntry._meta[REF];
   const readOverview = async (args: JsonObject, folder: string) => {
     const tools = (await call('discover', args)).structuredContent.tools;
-    assert.deepEqual(tools.map((tool: Tool) => tool.name), ['overview']);
+    assert.deepEqual(tools.map((tool: Tool) => tool.name), ['overview', 'curator']);
     const [overview] = tools;
     assert.deepEqual(overview.inputSchema, { type: 'object', properties: {}, additionalProperties: false });
     assert.deepEqual(overview.annotations, { readOnlyHint: true, openWorldHint: false });
@@ -291,6 +324,14 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
     assert.equal((await call('invoke', { reference: overview._meta[REF], arguments: { unexpected: true } })).isError, true);
   };
   await readOverview({ child: steering }, 'project-steering');
+  const [reader, curator] = (await call('discover', { child: steering })).structuredContent.tools;
+  assert.equal(curator.annotations.readOnlyHint, false);
+  const update = await call('invoke', {
+    reference: curator._meta[REF], arguments: { heading: 'Current direction', markdown: 'Revised direction' },
+  });
+  assert.deepEqual(update.structuredContent, { heading: 'Current direction', updated: true });
+  const revised = await call('invoke', { reference: reader._meta[REF], arguments: {} });
+  assert.match(revised.structuredContent.markdown, /## Current direction\s+Revised direction/);
   // Research names project steering as its parent, so it is listed below it.
   const below = (await call('discover', { parent: steering })).structuredContent.servers;
   assert.deepEqual(below.map((server: JsonObject) => server.serverInfo), [researchServer.info]);
