@@ -5,18 +5,23 @@ import type { GatewayMarkdown } from '../src/gateway-markdown.ts';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { randomBytes } from 'node:crypto';
-import { readdir, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { readdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { serve } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
 import { CapabilityReference } from '../src/capability-reference.ts';
+import type { CuratorTool } from '../src/curator-tool.ts';
 import { JsonMessage } from '../src/json-message.ts';
+import { MarkdownTool } from '../src/markdown-tool.ts';
 import { McpGateway } from '../src/mcp-gateway.ts';
 import { McpNode } from '../src/mcp-node.ts';
+import { McpServerContract } from '../src/mcp-server-contract.ts';
 import { McpServerTree } from '../src/mcp-server-tree.ts';
+import { ProjectSteeringAnalysis } from '../src/mcp-servers/project-steering-analysis/server.ts';
 import { ReferenceKey } from '../src/reference-key.ts';
-import type { JsonObject, RpcResponse, Tool } from '../src/mcp-types.ts';
+import type { JsonObject, McpServer, RpcResponse, Tool } from '../src/mcp-types.ts';
+import type { OverviewTool } from '../src/overview-tool.ts';
 
 const context = { identity: { user: 'alice' } } as Context;
 function userFiles(): GatewayMarkdown {
@@ -27,6 +32,11 @@ function userFiles(): GatewayMarkdown {
     async list() { return [...contents.keys()]; },
     async remove(_, name) { contents.delete(name); },
   };
+}
+
+/** The servers the app wires, with their overview cache in `path`. */
+function wired(path: string, files: GatewayMarkdown) {
+  return new App({ path }, { async consume() { return undefined; } }, files).servers;
 }
 
 const VERSION = '2026-07-28';
@@ -70,7 +80,7 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
 
   let index = 0;
   async function request(method: string, params: JsonObject = {}, user = 'alice'): Promise<RpcResponse> {
-    const parsed = McpGateway.parse({ jsonrpc: '2.0', id: ++index, method, params: { _meta: META, ...params } });
+    const parsed = gateway.parse({ jsonrpc: '2.0', id: ++index, method, params: { _meta: META, ...params } });
     assert('request' in parsed);
     return gateway.handle(parsed.request, { identity: { user } } as Context);
   }
@@ -151,103 +161,92 @@ test('servers need a description and unique, valid child names', () => {
   assert.throws(() => new McpNode({ info: info('root', ' '), tools: [] }));
 });
 
-test('each server sits below the parent it names, or below the gateway', () => {
-  const server = (name: string, parent?: string) =>
+test('each server sits below the parent it received, or below the gateway', () => {
+  const server = (name: string, parent?: McpServer): McpServer =>
     ({ info: { name, version: '1.0.0', description: 'A server' }, parent, tools: [] });
   const root = server('agent-gateway');
   const shape = (node: McpNode): unknown => [node.server.info.name, node.children.map(shape)];
-  const tree = McpServerTree.build(root, [server('c', 'a'), server('b'), server('a'), server('d', 'c')]);
+  const a = server('a');
+  const c = server('c', a);
+  const tree = new McpServerTree().build(root, [c, server('b'), a, server('d', c)]);
   assert.deepEqual(shape(tree), ['agent-gateway', [['a', [['c', [['d', []]]]]], ['b', []]]]);
-  assert.throws(() => McpServerTree.build(root, [server('a', 'missing')]), /unknown parent/);
-  assert.throws(() => McpServerTree.build(root, [server('a', 'agent-gateway')]), /unknown parent/);
-  assert.throws(() => McpServerTree.build(root, [server('a', 'b'), server('b', 'a')]), /cycle/);
-  assert.throws(() => McpServerTree.build(root, [server('a'), server('b', 'a'), server('a', 'b')]), /Duplicate/);
-  assert.throws(() => McpServerTree.build(root, [server('agent-gateway')]), /Duplicate/);
+  const build = (servers: McpServer[]) => () => new McpServerTree().build(root, servers);
+  assert.throws(build([c]), /parent is not in the tree: c/);
+  assert.throws(build([root]), /root cannot also be one of its servers/);
+  const loop = { ...server('x'), parent: undefined as McpServer | undefined };
+  loop.parent = server('y', loop);
+  assert.throws(build([loop, loop.parent]), /parent is not in the tree: x, y/);
+  assert.throws(build([a, a]), /duplicate child server name/);
 });
 
-test('every server folder extends the contract and has an overview', async t => {
+test('every server folder is wired into the app, with a non-empty overview and the contract tools', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'gateway-servers-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const url = pathToFileURL(directory + '/');
-  const contract = new URL('../src/mcp-server-contract.ts', import.meta.url).href;
-  const folder = async (name: string, source?: string, overview?: string) => {
-    await mkdir(join(directory, name));
-    if (source !== undefined) await writeFile(join(directory, name, 'server.ts'), source);
-    if (overview !== undefined) await writeFile(join(directory, name, 'overview.md'), overview);
-  };
-  const server = (name: string, parent?: string) =>
-    `import { McpServerContract } from ${JSON.stringify(contract)};
-    export default class extends McpServerContract {
-      info = { name: ${JSON.stringify(name)}, version: '1.0.0', description: 'A server' };
-      parent = ${JSON.stringify(parent)};
-    }`;
-  await folder('child', server('child', 'top'), '# Child overview');
-  await folder('top', server('top'), '# Top overview');
-  await writeFile(join(directory, 'notes.md'), 'Not a folder, so not a server.');
-  const create = await McpServerTree.load(url);
   const files = userFiles();
-  const servers = create(directory, files);
-  assert.deepEqual(servers.map(server => [server.info.name, server.parent]), [['child', 'top'], ['top', undefined]]);
-
-  for (const [index, name] of ['Child', 'Top'].entries()) {
-    const [overview] = servers[index].tools;
-    assert.equal(servers[index].tools.length, 2);
-    assert.equal(overview.tool.name, 'overview');
+  const servers = wired(directory, files);
+  const folders = (await readdir(new URL('../src/mcp-servers/', import.meta.url), { withFileTypes: true }))
+    .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+  for (const folder of folders) {
+    const overview = await readFile(new URL(`../src/mcp-servers/${folder}/overview.md`, import.meta.url), 'utf8');
+    assert(overview.trim(), `${folder} needs a non-empty overview.md`);
+  }
+  for (const server of servers) {
+    const [overview] = server.tools;
+    assert.deepEqual(server.tools.map(local => local.tool.name), ['overview', 'curator']);
     assert.deepEqual(overview.tool.inputSchema, { type: 'object', properties: {}, additionalProperties: false });
     assert.deepEqual(overview.tool.annotations, { readOnlyHint: true, openWorldHint: false });
-    assert.deepEqual(await overview.execute({}, {}, context), { markdown: `# ${name} overview` });
+    await overview.execute({}, {}, context);
     await assert.rejects(overview.execute({ path: '/etc/passwd' }, {}, context), /take no arguments/);
   }
+  // Each folder's overview is read by exactly one wired server.
+  assert.deepEqual((await files.list(context)).toSorted(), folders.map(folder => folder + '.md').toSorted());
 
-  const markdownTool = new URL('../src/markdown-tool.ts', import.meta.url).href;
-  await folder('extended', `import { McpServerContract } from ${JSON.stringify(contract)};
-    import { MarkdownTool } from ${JSON.stringify(markdownTool)};
-    class ReferenceTool extends MarkdownTool {
-      tool = ReferenceTool.readOnly({
-        name: 'reference', title: 'Reference', description: 'Returns a separate reference document.',
-      });
-    }
-    export default class extends McpServerContract {
-      info = { name: 'extended', version: '1.0.0', description: 'Extended server' };
-      additionalTools = [new ReferenceTool(new URL('./reference.md', import.meta.url))];
-    }`, '# Extended overview');
-  await writeFile(join(directory, 'extended', 'reference.md'), '# Reference document');
-  const extended = (await McpServerTree.load(url))(directory, files).find(server => server.info.name === 'extended')!;
+  const [overview, curator] = servers[0].tools as [OverviewTool, CuratorTool];
+  const reference = join(directory, 'reference.md');
+  await writeFile(reference, '# Reference document');
+  class ReferenceTool extends MarkdownTool {
+    tool = this.readOnly({ name: 'reference', title: 'Reference', description: 'Returns a separate reference document.' });
+  }
+  class Extended extends McpServerContract {
+    info = { name: 'extended', version: '1.0.0', description: 'Extended server' };
+    override additionalTools = [new ReferenceTool(pathToFileURL(reference))];
+  }
+  const extended = new Extended(overview, curator);
+  assert.equal(extended.parent, undefined);
   assert.deepEqual(extended.tools.map(local => local.tool.name), ['overview', 'curator', 'reference']);
   assert.deepEqual(await extended.tools[2].execute({}, {}, context), { markdown: '# Reference document' });
-  await rm(join(directory, 'extended'), { recursive: true });
 
   const duplicate = { ...servers[0].tools[0].tool };
   assert.throws(() => new McpNode({
     info: servers[0].info,
     tools: [servers[0].tools[0], { tool: duplicate, async execute() { return {}; } }],
   }), /duplicate tool name/);
+});
 
-  await folder('missing-overview', server('missing-overview'));
-  await assert.rejects(McpServerTree.load(url), /missing-overview needs a non-empty overview.md/);
-  await writeFile(join(directory, 'missing-overview', 'overview.md'), '  ');
-  await assert.rejects(McpServerTree.load(url), /missing-overview needs a non-empty overview.md/);
-  await rm(join(directory, 'missing-overview'), { recursive: true });
-
-  await folder('not-a-contract', 'export default class {}', '# Overview');
-  await assert.rejects(McpServerTree.load(url), /must extend McpServerContract/);
-  await rm(join(directory, 'not-a-contract'), { recursive: true });
-
-  await folder('empty');
-  await assert.rejects(McpServerTree.load(url), /empty needs a loadable server\.ts/);
-  await rm(join(directory, 'empty'), { recursive: true });
-  await folder('named', `export class Named {}`);
-  await assert.rejects(McpServerTree.load(url), /must export only a default class/);
-  await writeFile(join(directory, 'named', 'server.ts'), `export default class {}\nexport const extra = 1;`);
-  await assert.rejects(McpServerTree.load(url), /must export only a default class/);
+test('child metadata takes the parent from its constructor', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'gateway-parent-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const servers = wired(directory, userFiles());
+  for (const child of servers.filter(server => server.parent)) {
+    assert(servers.includes(child.parent!));
+    assert(!child.info.description.includes(child.parent!.info.name));
+  }
+  const [research, analysis] = servers.slice(1);
+  assert.equal(analysis.parent, research);
+  assert.match(analysis.info.description, new RegExp(`in the context of ${research.label}\\.`));
+  // A parent's changed metadata reaches its children with no edit of their own.
+  const [overview, curator] = analysis.tools as [OverviewTool, CuratorTool];
+  const renamed = { info: { ...research.info, title: 'Renamed research' }, label: 'Renamed research' };
+  const child = new ProjectSteeringAnalysis(renamed as never, overview, curator);
+  assert.match(child.info.description, /in the context of Renamed research\./);
+  assert.match(child.instructions, /the parent server, Renamed research\./);
 });
 
 test('curator preserves adjacent sections, isolates servers and persists concurrent edits', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'gateway-curator-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const create = await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url));
   const files = userFiles();
-  const servers = create(directory, files);
+  const servers = wired(directory, files);
   const research = servers.find(server => server.info.name === 'gunesis-project-steering-research')!;
   const [overview, curator] = research.tools;
   const edit = (args: JsonObject) => curator.execute(args, {}, context);
@@ -265,7 +264,7 @@ test('curator preserves adjacent sections, isolates servers and persists concurr
   assert.equal((await files.list(context)).length, 1);
   const fresh = await mkdtemp(join(tmpdir(), 'gateway-fresh-'));
   t.after(() => rm(fresh, { recursive: true, force: true }));
-  const restored = create(fresh, files);
+  const restored = wired(fresh, files);
   for (const server of restored) {
     const [read] = server.tools;
     const { markdown } = await read.execute({}, {}, context);
@@ -305,8 +304,7 @@ test('overview hits disk, curator preserves remote changes and invalidates only 
   const folder = await mkdtemp(join(tmpdir(), 'gateway-cache-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const files = userFiles();
-  const create = await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url));
-  const servers = create(folder, files);
+  const servers = wired(folder, files);
   const root = servers.find(s => s.info.name === 'gunesis-project-steering')!;
   const other = servers.find(s => s !== root)!;
   const name = 'project-steering.md';
@@ -342,8 +340,8 @@ test('missing overviews use bundled Markdown and failed writes leave no cached e
   const folder = await mkdtemp(join(tmpdir(), 'gateway-staging-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const files = userFiles();
-  const create = await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url));
-  const [overview, curator] = create(folder, files).find(s => s.info.name === 'gunesis-project-steering')!.tools;
+  const create = (path: string) => wired(path, files);
+  const [overview, curator] = create(folder).find(s => s.info.name === 'gunesis-project-steering')!.tools;
   const name = 'project-steering.md';
   const original = await readFile(new URL('../src/mcp-servers/project-steering/overview.md', import.meta.url), 'utf8');
   const write = files.write;
@@ -365,10 +363,10 @@ test('missing overviews use bundled Markdown and failed writes leave no cached e
   assert.deepEqual(await readdir(folder), []);
   await writeFile(join(folder, name), 'interrupted');
   await write(context, name, 'Remote revision');
-  const restarted = create(folder, files).find(s => s.info.name === 'gunesis-project-steering')!;
+  const restarted = create(folder).find(s => s.info.name === 'gunesis-project-steering')!;
   assert.equal(await restarted.overview.read(context), 'Remote revision');
   assert.equal(await readFile(join(folder, name), 'utf8'), 'Remote revision');
-  const missing = create(join(folder, 'missing'), files).find(s => s.info.name === 'gunesis-project-steering')!;
+  const missing = create(join(folder, 'missing')).find(s => s.info.name === 'gunesis-project-steering')!;
   await assert.rejects(missing.overview.read(context), { code: 'ENOENT' });
   assert.equal(warnings.at(-1), 'project-steering.md failed during local cache write (ENOENT)');
 });
@@ -437,7 +435,7 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const rpc = (method: string, params: JsonObject = {}, meta: JsonObject = META) =>
     JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: meta } });
 
-  const loaded = (await McpServerTree.load(new URL('../src/mcp-servers/', import.meta.url)))(dataDir, userFiles());
+  const loaded = wired(dataDir, userFiles());
   const findServer = (name: string) => loaded.find(server => server.info.name === name)!;
   const steeringServer = findServer('gunesis-project-steering');
   const researchServer = findServer('gunesis-project-steering-research');
@@ -478,7 +476,7 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   assert.deepEqual(update.structuredContent, { heading: 'Current direction', updated: true });
   const revised = await call('invoke', { reference: reader._meta[REF], arguments: {} });
   assert.match(revised.structuredContent.markdown, /## Current direction\s+Revised direction/);
-  // Research names project steering as its parent, so it is listed below it.
+  // Research receives project steering as its parent, so it is listed below it.
   const below = (await call('discover', { parent: steering })).structuredContent.servers;
   assert.deepEqual(below.map((server: JsonObject) => server.serverInfo), [researchServer.info]);
   assert.equal(below[0].instructions, `${researchServer.instructions}\n\n${IMPACT_GUIDANCE}`);
@@ -506,7 +504,7 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const unsupported = await send(rpc('tools/list', {}, { ...META, 'io.modelcontextprotocol/protocolVersion': '2020-01-01' }));
   assert.equal(unsupported.error.code, -32022);
   assert.equal((await send('{')).error.code, -32700);
-  assert.equal((await send(' '.repeat(JsonMessage.maxBytes + 1))).error.code, -32600);
+  assert.equal((await send(' '.repeat(new JsonMessage().maxBytes + 1))).error.code, -32600);
 
   const page = await fetch(new URL('/agent-gateway/', root.origin), { method: 'POST', body: rpc('tools/list') });
   assert.equal(page.status, 404);

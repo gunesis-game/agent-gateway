@@ -1,8 +1,10 @@
+import type { CuratorTool } from '../../curator-tool.ts';
 import { McpServerContract } from '../../mcp-server-contract.ts';
 import type { Implementation } from '../../mcp-types.ts';
+import type { OverviewTool } from '../../overview-tool.ts';
 
 /** The Gunesis project's documentation, for people and for steering AI agents, and its activities. */
-export default class ProjectSteering extends McpServerContract {
+export class ProjectSteering extends McpServerContract {
   readonly info: Implementation = {
     name: 'gunesis-project-steering',
     title: 'Gunesis Project Steering',
@@ -13,4 +15,9 @@ export default class ProjectSteering extends McpServerContract {
   };
   readonly instructions = 'Read overview first to learn what Gunesis is and its current direction, '
     + 'before other work on the project. Distinguish recorded direction from proposed changes.';
+
+  // No parent: it sits directly below the gateway.
+  constructor(overview: OverviewTool, curator: CuratorTool) {
+    super(overview, curator);
+  }
 }

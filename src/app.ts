@@ -5,13 +5,19 @@ import type { HubChannel } from '../config/hub-channel.ts';
 import type { GatewayData } from './gateway-data.ts';
 import type { GatewayMessages } from './gateway-messages.ts';
 import { CapabilityReference } from './capability-reference.ts';
+import { CuratorTool } from './curator-tool.ts';
 import { JsonMessage } from './json-message.ts';
+import { MarkdownStorage } from './markdown-storage.ts';
 import { McpGateway } from './mcp-gateway.ts';
+import type { McpServerContract } from './mcp-server-contract.ts';
 import { McpServerTree } from './mcp-server-tree.ts';
+import { OverviewTool } from './overview-tool.ts';
 import { ReferenceKey } from './reference-key.ts';
+import { ProjectSteering } from './mcp-servers/project-steering/server.ts';
+import { ProjectSteeringAnalysis } from './mcp-servers/project-steering-analysis/server.ts';
+import { ProjectSteeringDesign } from './mcp-servers/project-steering-design/server.ts';
+import { ProjectSteeringResearch } from './mcp-servers/project-steering-research/server.ts';
 
-// Each folder in src/mcp-servers/ is one MCP server; its own parent setting places it in the tree.
-const createServers = await McpServerTree.load(new URL('./mcp-servers/', import.meta.url));
 const ROOT = {
   info: {
     name: 'agent-gateway',
@@ -26,19 +32,33 @@ const ROOT = {
   tools: [],
 };
 
-/** MCP over the 'agent-gateway' hub channel: each message is one JSON-RPC request, and the answer its response. */
+/**
+ * MCP over the 'agent-gateway' hub channel: each message is one JSON-RPC request, and the answer its response.
+ * The composition root: it creates every service and wires each MCP server to its parent.
+ */
 export class App implements HubChannel<'agent-gateway'> {
+  readonly servers: readonly McpServerContract[];
   readonly #gateway: McpGateway;
   readonly #messages: GatewayMessages;
-  readonly #servers: ReturnType<typeof createServers>;
+  readonly #json = new JsonMessage();
   readonly #active = new Set<Promise<Response>>();
   #startup?: Promise<void>;
 
   constructor(data: GatewayData, messages: GatewayMessages, files: GatewayMarkdown) {
     this.#messages = messages;
+    // Each server's overview and curator share the overview.md in its folder of src/mcp-servers/.
+    const markdown = (folder: string): [OverviewTool, CuratorTool] => {
+      const source = new URL(`./mcp-servers/${folder}/overview.md`, import.meta.url);
+      const storage = new MarkdownStorage(source, data.path, files);
+      return [new OverviewTool(source, storage), new CuratorTool(source, storage)];
+    };
+    const steering = new ProjectSteering(...markdown('project-steering'));
+    const research = new ProjectSteeringResearch(steering, ...markdown('project-steering-research'));
+    const analysis = new ProjectSteeringAnalysis(research, ...markdown('project-steering-analysis'));
+    const design = new ProjectSteeringDesign(analysis, ...markdown('project-steering-design'));
+    this.servers = [steering, research, analysis, design];
     const key = new ReferenceKey(data.path);
-    this.#servers = createServers(data.path, files);
-    const tree = McpServerTree.build(ROOT, this.#servers);
+    const tree = new McpServerTree().build(ROOT, this.servers);
     this.#gateway = new McpGateway(tree, new CapabilityReference(() => key.get()));
   }
 
@@ -54,7 +74,7 @@ export class App implements HubChannel<'agent-gateway'> {
 
   async beforeStop(context: StopContext): Promise<void> {
     await Promise.allSettled(this.#active);
-    await Promise.all(this.#servers.map(async server => {
+    await Promise.all(this.servers.map(async server => {
       try {
         await server.overview.clearCache();
       } catch {
@@ -67,10 +87,10 @@ export class App implements HubChannel<'agent-gateway'> {
     const state = await this.#messages.consume(context);
     // The channel is the only way in: the app's own address serves nothing.
     if (state === undefined) return new Response(null, { status: 404 });
-    const message = JsonMessage.parse(state);
-    if (message.status === 'too_large') return Response.json(McpGateway.error(null, -32600, 'Message too large'));
-    if (message.status !== 'ok') return Response.json(McpGateway.error(null, -32700, 'Parse error'));
-    const parsed = McpGateway.parse(message.value);
+    const message = this.#json.parse(state);
+    if (message.status === 'too_large') return Response.json(this.#gateway.error(null, -32600, 'Message too large'));
+    if (message.status !== 'ok') return Response.json(this.#gateway.error(null, -32700, 'Parse error'));
+    const parsed = this.#gateway.parse(message.value);
     if ('response' in parsed) return Response.json(parsed.response);
     // UserFiles requires a live request context, unavailable in the constructor.
     this.#startup ??= this.#restore(context);
@@ -81,6 +101,6 @@ export class App implements HubChannel<'agent-gateway'> {
   // A storage failure on one node must not disable discovery or unrelated nodes.
   async #restore(context: Context): Promise<void> {
     // MarkdownTool logs failures at the operation that failed.
-    await Promise.allSettled(this.#servers.map(server => server.overview.read(context)));
+    await Promise.allSettled(this.servers.map(server => server.overview.read(context)));
   }
 }

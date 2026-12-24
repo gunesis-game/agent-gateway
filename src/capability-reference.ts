@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Route } from './mcp-types.ts';
 
 export class CapabilityReference {
-  static readonly maxLength = 16_384;
+  readonly maxLength = 16_384;
   readonly #key: () => Promise<Buffer>;
   readonly #now: () => number;
 
@@ -20,7 +20,7 @@ export class CapabilityReference {
   }
 
   async resolve(user: string, reference: unknown): Promise<Route | undefined> {
-    if (typeof reference !== 'string' || reference.length > CapabilityReference.maxLength ||
+    if (typeof reference !== 'string' || reference.length > this.maxLength ||
         !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(reference)) return undefined;
     const [payload, signature] = reference.split('.');
     const expected = await this.#sign(user, payload);

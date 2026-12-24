@@ -35,8 +35,8 @@ export type Implementation = {
 /** Runtime shape of a tree node, including the gateway root. Discoverable servers extend McpServerContract. */
 export type McpServer = {
   readonly info: Implementation;
-  /** The `info.name` of the server this one sits below; omitted, it sits directly below the gateway. */
-  readonly parent?: string;
+  /** The server this one sits below, received through its constructor; omitted, it sits directly below the gateway. */
+  readonly parent?: McpServer;
   /** MCP `instructions`: guidance for using this server's tools. */
   readonly instructions?: string;
   readonly tools: readonly LocalTool[];

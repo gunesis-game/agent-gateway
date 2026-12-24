@@ -25,16 +25,16 @@ export class CuratorTool extends MarkdownTool {
     const { heading, markdown } = args;
     if (Object.keys(args).length !== 2 || typeof heading !== 'string' || !heading.trim()
       || typeof markdown !== 'string' || !markdown.trim()) throw new ToolInputError('Supply only heading and markdown as non-empty strings.');
-    await this.update(request, source => CuratorTool.#replace(source, heading, markdown));
+    await this.update(request, source => this.#replace(source, heading, markdown));
     return { heading, updated: true };
   }
 
-  static #replace(source: string, heading: string, markdown: string): string {
+  #replace(source: string, heading: string, markdown: string): string {
     const newline = source.includes('\r\n') ? '\r\n' : '\n';
     const lines = source.split(/\r?\n/);
     const body = markdown.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd().split(/\r\n?|\n/);
-    if (CuratorTool.#headings(body).length) throw new ToolInputError('Use ### or deeper for headings in the section body.');
-    const headings = CuratorTool.#headings(lines);
+    if (this.#headings(body).length) throw new ToolInputError('Use ### or deeper for headings in the section body.');
+    const headings = this.#headings(lines);
     const matches = headings.filter(item => item.title === heading);
     if (!matches.length) throw new ToolInputError('Section not found. Use the exact heading text without ##.');
     if (matches.length > 1) throw new ToolInputError('Multiple sections match. Choose a unique ## heading.');
@@ -43,7 +43,7 @@ export class CuratorTool extends MarkdownTool {
     return [...lines.slice(0, start), '', ...body, '', ...lines.slice(end)].join(newline);
   }
 
-  static #headings(lines: string[]): { index: number; title?: string }[] {
+  #headings(lines: string[]): { index: number; title?: string }[] {
     const headings = [];
     let fence = '';
     for (const [index, line] of lines.entries()) {
