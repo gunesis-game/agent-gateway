@@ -264,13 +264,20 @@ test('curator preserves adjacent sections, isolates servers and persists concurr
   assert.equal((await files.list(context)).length, 1);
   const fresh = await mkdtemp(join(tmpdir(), 'gateway-fresh-'));
   t.after(() => rm(fresh, { recursive: true, force: true }));
+  // Only the two edited section bodies change; every other line stays as bundled. C++ is replaced first,
+  // because the new Godot body holds a fenced "## C++" line.
+  const bundled = (await readFile(new URL('../src/mcp-servers/project-steering-research/overview.md', import.meta.url), 'utf8'))
+    .replaceAll('\r\n', '\n');
+  const section = (heading: string) => new RegExp(`^(## ${heading}[ \\t]*\\n)[\\s\\S]*?(?=^## |(?![\\s\\S]))`, 'm');
+  const expected = bundled
+    .replace(section('C\\+\\+'), '$1\nNew findings\n\n')
+    .replace(section('Godot'), '$1\n### Notes\n~~~\n## C++\n~~~\n\n');
   const restored = wired(fresh, files);
   for (const server of restored) {
     const [read] = server.tools;
     const { markdown } = await read.execute({}, {}, context);
     if (server.info.name === research.info.name) {
-      assert.equal(String(markdown).replaceAll('\r\n', '\n'),
-        '# Gunesis tech stack research\n\n## Godot\n\n### Notes\n~~~\n## C++\n~~~\n\n## C++\n\nNew findings\n');
+      assert.equal(String(markdown).replaceAll('\r\n', '\n').trimEnd(), expected.trimEnd());
     } else {
       assert(!String(markdown).includes('New findings'));
     }
