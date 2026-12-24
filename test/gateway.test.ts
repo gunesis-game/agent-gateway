@@ -208,7 +208,7 @@ test('every server folder is wired into the app, with a non-empty overview and t
     tool = this.readOnly({ name: 'reference', title: 'Reference', description: 'Returns a separate reference document.' });
   }
   class Extended extends McpServerContract {
-    info = { name: 'extended', version: '1.0.0', description: 'Extended server' };
+    metadata = { name: 'extended', version: '1.0.0', description: 'Extended server' };
     override additionalTools = [new ReferenceTool(pathToFileURL(reference))];
   }
   const extended = new Extended(overview, curator);
@@ -223,23 +223,52 @@ test('every server folder is wired into the app, with a non-empty overview and t
   }), /duplicate tool name/);
 });
 
-test('child metadata takes the parent from its constructor', async t => {
+test('metadata text refers to the parent only through placeholders filled from the injected parent', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'gateway-parent-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const servers = wired(directory, userFiles());
-  for (const child of servers.filter(server => server.parent)) {
-    assert(servers.includes(child.parent!));
-    assert(!child.info.description.includes(child.parent!.info.name));
+  type Written = { metadata: { name: string; title?: string; description: string; instructions?: string } };
+  const written = (server: McpServerContract) => (server as unknown as Written).metadata;
+  for (const server of servers.filter(server => server.parent)) {
+    const parent = server.parent!;
+    assert(servers.includes(parent));
+    // The parent is never written into the text by hand.
+    // Its own name and title may extend the parent's, so the text that explains the relationship is checked.
+    const { description, instructions } = written(server);
+    const text = description + ' ' + (instructions ?? '');
+    for (const value of [parent.info.name, parent.info.title!, parent.info.description]) assert(!text.includes(value));
+    assert(!JSON.stringify(server.info).includes('{parent.') && !server.instructions?.includes('{parent.'));
   }
   const [research, analysis] = servers.slice(1);
   assert.equal(analysis.parent, research);
-  assert.match(analysis.info.description, new RegExp(`in the context of ${research.label}\\.`));
+  assert(analysis.instructions!.startsWith(
+    `Read overview in the context of the parent server, ${research.info.title}: ${research.info.description} `));
+  assert.match(analysis.info.description, new RegExp(`^Project analysis in the context of ${research.info.title}\\.`));
+
   // A parent's changed metadata reaches its children with no edit of their own.
   const [overview, curator] = analysis.tools as [OverviewTool, CuratorTool];
-  const renamed = { info: { ...research.info, title: 'Renamed research' }, label: 'Renamed research' };
-  const child = new ProjectSteeringAnalysis(renamed as never, overview, curator);
-  assert.match(child.info.description, /in the context of Renamed research\./);
-  assert.match(child.instructions, /the parent server, Renamed research\./);
+  class Parent extends McpServerContract {
+    metadata = { name: 'renamed', title: 'Renamed research', version: '2.0.0', description: 'Changed purpose.', instructions: 'Parent steps.' };
+  }
+  const child = new ProjectSteeringAnalysis(new Parent(overview, curator) as never, overview, curator);
+  assert.match(child.info.description, /^Project analysis in the context of Renamed research\./);
+  assert.match(child.instructions!, /^Read overview in the context of the parent server, Renamed research: Changed purpose\. /);
+
+  // Every field can be referenced; anything else, or a placeholder without a parent, stops the gateway.
+  class Child extends McpServerContract {
+    metadata = { name: 'child', version: '1.0.0', description: 'Child of {parent.name} {parent.version}.', instructions: 'After: {parent.instructions}' };
+  }
+  const below = new Child(overview, curator, new Parent(overview, curator));
+  assert.equal(below.info.description, 'Child of renamed 2.0.0.');
+  assert.equal(below.instructions, 'After: Parent steps.');
+  class Orphan extends McpServerContract {
+    metadata = { name: 'orphan', version: '1.0.0', description: 'Below {parent.title}.' };
+  }
+  assert.throws(() => new McpNode(new Orphan(overview, curator)), /orphan has no parent for \{parent\.title\}/);
+  class Unknown extends McpServerContract {
+    metadata = { name: 'unknown', version: '1.0.0', description: 'A server', instructions: 'See {parent.websiteUrl}.' };
+  }
+  assert.throws(() => new McpNode(new Unknown(overview, curator, new Parent(overview, curator))), /unknown \{parent\.websiteUrl\}/);
 });
 
 test('curator preserves adjacent sections, isolates servers and persists concurrent edits', async t => {

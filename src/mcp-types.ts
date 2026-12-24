@@ -32,6 +32,8 @@ export type Implementation = {
   websiteUrl?: string;
   icons?: JsonObject[];
 };
+/** A server's MCP metadata as its author writes it: its `Implementation` and its `instructions`. */
+export type ServerMetadata = Implementation & { instructions?: string };
 /** Runtime shape of a tree node, including the gateway root. Discoverable servers extend McpServerContract. */
 export type McpServer = {
   readonly info: Implementation;

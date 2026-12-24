@@ -5,6 +5,7 @@ const NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 export class McpNode {
   readonly server: McpServer;
   readonly children: readonly McpNode[];
+  readonly #instructions?: string;
 
   constructor(server: McpServer, children: readonly McpNode[] = []) {
     const { name, version, description } = server.info;
@@ -16,11 +17,13 @@ export class McpNode {
     }
     this.server = server;
     this.children = children;
+    // Read once here, so instructions that cannot be published stop the gateway from starting.
+    this.#instructions = server.instructions;
   }
 
   /** Adds downstream impact guidance without disclosing child identities. */
   get instructions(): string | undefined {
-    const instructions = this.server.instructions;
+    const instructions = this.#instructions;
     if (this.children.length === 0) return instructions;
     const guidance = 'If information within this server\'s context is added, changed, corrected or invalidated, discover its child MCP servers and assess the potential downstream impact.';
     return instructions ? `${instructions}\n\n${guidance}` : guidance;
