@@ -1,6 +1,8 @@
-import type { JsonObject, LocalTool, McpServer } from './mcp-types.ts';
+import type { JsonObject, LocalTool, McpServer, Tool } from './mcp-types.ts';
 
 const NAME = /^[A-Za-z0-9_.-]{1,128}$/;
+const IMPACT_GUIDANCE = 'If information within this server\'s context is added, changed, corrected or invalidated, '
+  + 'discover its child MCP servers and assess the potential downstream impact.';
 
 export class McpNode {
   readonly server: McpServer;
@@ -25,8 +27,13 @@ export class McpNode {
   get instructions(): string | undefined {
     const instructions = this.#instructions;
     if (this.children.length === 0) return instructions;
-    const guidance = 'If information within this server\'s context is added, changed, corrected or invalidated, discover its child MCP servers and assess the potential downstream impact.';
-    return instructions ? `${instructions}\n\n${guidance}` : guidance;
+    return instructions ? `${instructions}\n\n${IMPACT_GUIDANCE}` : IMPACT_GUIDANCE;
+  }
+
+  /** Repeats the downstream impact guidance on the result of a tool declared to make changes. */
+  result(tool: Tool, value: JsonObject): JsonObject {
+    const { readOnlyHint } = (tool.annotations ?? {}) as { readOnlyHint?: boolean };
+    return this.children.length > 0 && readOnlyHint === false ? { ...value, guidance: IMPACT_GUIDANCE } : value;
   }
 
   child(name: string): McpNode | undefined {

@@ -164,7 +164,8 @@ export class McpGateway {
     const target = this.#walk(route.path);
     const local = target?.node.tool(route.tool);
     if (!target || !local) return this.#failure('Tool no longer exists; discover again');
-    return this.#success(await local.execute(toolArgs, target.context, context));
+    const value = await local.execute(toolArgs, target.context, context);
+    return this.#success(target.node.result(local.tool, value));
   }
 
   /** Finds the node at a path, with the context its ancestors added on the way. */

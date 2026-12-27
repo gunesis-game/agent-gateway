@@ -541,7 +541,8 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const update = await call('invoke', {
     reference: curator._meta[REF], arguments: { heading: 'Current direction', markdown: 'Revised direction' },
   });
-  assert.deepEqual(update.structuredContent, { heading: 'Current direction', updated: true });
+  assert.deepEqual(update.structuredContent, { heading: 'Current direction', updated: true, guidance: IMPACT_GUIDANCE });
+  assert.deepEqual(JSON.parse(update.content[0].text), update.structuredContent);
   const revised = await call('invoke', { reference: reader._meta[REF], arguments: {} });
   assert.match(revised.structuredContent.markdown, /## Current direction\s+Revised direction/);
   // Research receives project steering as its parent, so it is listed below it.
@@ -568,6 +569,12 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   const designRef = designs[0]._meta[REF];
   assert.equal((await call('discover', { parent: researchRef, child: designRef })).isError, true);
   await readOverview({ parent: analysisRef, child: designRef }, 'project-steering-design');
+  // Design has no children, so its edits have no downstream impact to assess.
+  const [, designCurator] = (await call('discover', { parent: analysisRef, child: designRef })).structuredContent.tools;
+  const designUpdate = await call('invoke', {
+    reference: designCurator._meta[REF], arguments: { heading: 'Design decisions', markdown: 'Revised design' },
+  });
+  assert.deepEqual(designUpdate.structuredContent, { heading: 'Design decisions', updated: true });
 
   const unsupported = await send(rpc('tools/list', {}, { ...META, 'io.modelcontextprotocol/protocolVersion': '2020-01-01' }));
   assert.equal(unsupported.error.code, -32022);
