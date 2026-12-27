@@ -10,11 +10,12 @@ export class ProjectSteeringResearch extends McpServerContract {
     name: 'gunesis-project-steering-research',
     title: 'Gunesis Project Steering Research',
     version: '0.1.0',
-    description: 'Research of the tech stack that Gunesis builds its games with. '
+    description: 'Research, in the context of {parent.title}, of the tech stack that Gunesis builds its games with. '
       + 'Choose it to establish facts about features, versions, tooling and interoperability before project analysis.',
-    instructions: 'Read overview to establish the available evidence. Identify the sources and '
-      + 'versions of recorded findings where available, cite findings when relying on them, and distinguish verified '
-      + 'facts from unverified claims. Flag gaps and potentially outdated information.',
+    instructions: 'Read overview in the context of the parent server, {parent.title}: {parent.description} '
+      + 'Establish the available evidence. Identify the sources and versions of recorded findings where '
+      + 'available, cite findings when relying on them, and distinguish verified facts from unverified claims. '
+      + 'Flag gaps and potentially outdated information.',
   };
 
   constructor(parent: ProjectSteering, overview: OverviewTool, curator: CuratorTool) {
