@@ -1,5 +1,5 @@
 import type { Context } from '../config/context.ts';
-import { ToolInputError } from './tool-input-error.ts';
+import { ToolError } from './tool-error.ts';
 import type { CapabilityReference } from './capability-reference.ts';
 import type { McpNode } from './mcp-node.ts';
 import type { JsonObject, McpRequest, RequestId, RpcResponse, Tool } from './mcp-types.ts';
@@ -101,7 +101,7 @@ export class McpGateway {
         try {
           return result(params.name === 'discover' ? await this.#discover(user, args) : await this.#invoke(context, args));
         } catch (error) {
-          if (error instanceof ToolInputError) return result(this.#failure(error.message));
+          if (error instanceof ToolError) return result(this.#failure(error.message));
           return result(this.#failure('Capability unavailable or request could not be completed'));
         }
       }

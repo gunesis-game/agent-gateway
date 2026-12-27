@@ -1,5 +1,5 @@
 import type { Context } from '../config/context.ts';
-import { ToolInputError } from './tool-input-error.ts';
+import { ToolError } from './tool-error.ts';
 import { MarkdownTool } from './markdown-tool.ts';
 import type { JsonObject, Tool } from './mcp-types.ts';
 
@@ -24,7 +24,7 @@ export class CuratorTool extends MarkdownTool {
   override async execute(args: JsonObject, _context: JsonObject, request: Context): Promise<JsonObject> {
     const { heading, markdown } = args;
     if (Object.keys(args).length !== 2 || typeof heading !== 'string' || !heading.trim()
-      || typeof markdown !== 'string' || !markdown.trim()) throw new ToolInputError('Supply only heading and markdown as non-empty strings.');
+      || typeof markdown !== 'string' || !markdown.trim()) throw new ToolError('Supply only heading and markdown as non-empty strings.');
     await this.update(request, source => this.#replace(source, heading, markdown));
     return { heading, updated: true };
   }
@@ -33,11 +33,11 @@ export class CuratorTool extends MarkdownTool {
     const newline = source.includes('\r\n') ? '\r\n' : '\n';
     const lines = source.split(/\r?\n/);
     const body = markdown.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd().split(/\r\n?|\n/);
-    if (this.#headings(body).length) throw new ToolInputError('Use ### or deeper for headings in the section body.');
+    if (this.#headings(body).length) throw new ToolError('Use ### or deeper for headings in the section body.');
     const headings = this.#headings(lines);
     const matches = headings.filter(item => item.title === heading);
-    if (!matches.length) throw new ToolInputError('Section not found. Use the exact heading text without ##.');
-    if (matches.length > 1) throw new ToolInputError('Multiple sections match. Choose a unique ## heading.');
+    if (!matches.length) throw new ToolError('Section not found. Use the exact heading text without ##.');
+    if (matches.length > 1) throw new ToolError('Multiple sections match. Choose a unique ## heading.');
     const start = matches[0].index + 1;
     const end = headings.find(item => item.index >= start)?.index ?? lines.length;
     return [...lines.slice(0, start), '', ...body, '', ...lines.slice(end)].join(newline);
@@ -57,7 +57,7 @@ export class CuratorTool extends MarkdownTool {
         if (heading) headings.push({ index, title: heading[1] === '##' ? heading[2]?.trim() : undefined });
       }
     }
-    if (fence) throw new ToolInputError('Unclosed code fence');
+    if (fence) throw new ToolError('Unclosed code fence');
     return headings;
   }
 }

@@ -1,6 +1,6 @@
 import type { Context } from '../config/context.ts';
 import { readFile } from 'node:fs/promises';
-import { ToolInputError } from './tool-input-error.ts';
+import { ToolError } from './tool-error.ts';
 import type { MarkdownStorage } from './markdown-storage.ts';
 import type { JsonObject, LocalTool, Tool } from './mcp-types.ts';
 
@@ -24,7 +24,7 @@ export abstract class MarkdownTool implements LocalTool {
   }
 
   async execute(args: JsonObject, _context: JsonObject, request: Context): Promise<JsonObject> {
-    if (Object.keys(args).length !== 0) throw new ToolInputError('Markdown tools take no arguments');
+    if (Object.keys(args).length !== 0) throw new ToolError('Markdown tools take no arguments');
     return { markdown: await this.read(request) };
   }
 

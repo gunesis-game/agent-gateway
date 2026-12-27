@@ -3,7 +3,15 @@ import type { GatewayMarkdown } from './gateway-markdown.ts';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFile, rm, writeFile } from 'node:fs/promises';
-import { ToolInputError } from './tool-input-error.ts';
+import { ToolError } from './tool-error.ts';
+
+// What the caller is told for each reason of a `UserFilesError`.
+const REASONS = new Map<unknown, string>([
+  ['not-allowed', 'The gateway is not allowed to use the file storage of the user who hosts it. '
+    + 'That user must allow file storage where they signed in to the host, then try again.'],
+  ['full', 'The file storage of the user who hosts the gateway is full. Free some space there, then try again.'],
+  ['unavailable', 'The file storage of the user who hosts the gateway is unavailable. Try again later.'],
+]);
 
 /** One server's overview in UserFiles, seeded from its bundled Markdown and cached on local disk. */
 export class MarkdownStorage {
@@ -69,7 +77,7 @@ export class MarkdownStorage {
       step = 'curator edit';
       const result = transform(text);
       if (!result.isWellFormed() || Buffer.byteLength(result) > 40 * 1024) {
-        throw new ToolInputError('Overview must be valid Unicode and fit in 40 KiB');
+        throw new ToolError('Overview must be valid Unicode and fit in 40 KiB');
       }
       step = 'local cache invalidation';
       await this.clearCache();
@@ -77,8 +85,10 @@ export class MarkdownStorage {
       await this.#files.write(request, name, result);
       return result;
     }).catch((error: unknown) => {
-      if (!(error instanceof ToolInputError)) this.#warn(request, step, error);
-      throw error;
+      if (error instanceof ToolError) throw error;
+      this.#warn(request, step, error);
+      const message = REASONS.get((error as { reason?: unknown } | undefined)?.reason);
+      throw message ? new ToolError(message, { cause: error }) : error;
     });
     this.#pending = operation.then(() => {}, () => {});
     return operation;
@@ -88,7 +98,7 @@ export class MarkdownStorage {
     // Exception messages can contain paths or user content. Log only contract reasons and system codes.
     const { reason, code } = (error ?? {}) as { reason?: unknown; code?: unknown };
     let detail = 'unknown error';
-    if (reason === 'not-allowed' || reason === 'full' || reason === 'unavailable') detail = reason;
+    if (REASONS.has(reason)) detail = String(reason);
     else if (typeof code === 'string' && /^E[A-Z_]{1,30}$/.test(code)) detail = code;
     request.logger.warn.enqueue(new Error(`${this.#name} failed during ${step} (${detail})`));
   }

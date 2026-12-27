@@ -382,14 +382,14 @@ test('missing overviews use bundled Markdown and failed writes leave no cached e
   const original = await readFile(new URL('../src/mcp-servers/project-steering/overview.md', import.meta.url), 'utf8');
   const write = files.write;
   files.write = async () => { throw Object.assign(new Error('full'), { reason: 'full' }); };
-  await assert.rejects(overview.execute({}, {}, context), /full/);
+  await assert.rejects(overview.execute({}, {}, context), /storage .* is full/);
   assert.equal(await files.read(context, name), undefined);
   files.write = write;
   assert.deepEqual(await overview.execute({}, {}, context), { markdown: original });
   assert.equal(await files.read(context, name), original);
   assert.equal(await readFile(join(folder, name), 'utf8'), original);
   files.write = async () => { throw Object.assign(new Error('offline'), { reason: 'unavailable' }); };
-  await assert.rejects(curator.execute({ heading: 'Current direction', markdown: 'lost' }, {}, context), /offline/);
+  await assert.rejects(curator.execute({ heading: 'Current direction', markdown: 'lost' }, {}, context), /storage .* is unavailable/);
   await assert.rejects(curator.execute({ heading: 'Missing', markdown: 'lost' }, {}, context), /Section not found/);
   assert.deepEqual(warnings, [
     'project-steering.md failed during UserFiles.write (initial overview) (full)',
@@ -405,6 +405,38 @@ test('missing overviews use bundled Markdown and failed writes leave no cached e
   const missing = create(join(folder, 'missing')).find(s => s.info.name === 'gunesis-project-steering')!;
   await assert.rejects(missing.overview.read(context), { code: 'ENOENT' });
   assert.equal(warnings.at(-1), 'project-steering.md failed during local cache write (ENOENT)');
+});
+
+test('callers are told why storage failed and what to do, without internal detail', async t => {
+  const path = await mkdtemp(join(tmpdir(), 'gateway-reasons-'));
+  t.after(() => rm(path, { recursive: true, force: true }));
+  const request = captureWarnings([]);
+  const files = userFiles();
+  let failure: object = {};
+  files.read = async () => { throw Object.assign(new Error('private detail'), failure); };
+  let state = '';
+  const app = new App({ path }, { async consume() { return state; } }, files);
+  const call = async (name: string, args: JsonObject) => {
+    state = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, _meta: META } });
+    return (await (await app.handle(request)).json()).result;
+  };
+  const [server] = (await call('discover', {})).structuredContent.servers;
+  const { tools } = (await call('discover', { child: server._meta[REF] })).structuredContent;
+  for (const [thrown, expected] of [
+    [{ reason: 'not-allowed' }, /must allow file storage where they signed in/],
+    [{ reason: 'full' }, /is full\. Free some space/],
+    [{ reason: 'unavailable' }, /is unavailable\. Try again later/],
+    [{ reason: 'other' }, /^Capability unavailable or request could not be completed$/],
+    [{ code: 'EACCES' }, /^Capability unavailable or request could not be completed$/],
+  ] as [object, RegExp][]) {
+    failure = thrown;
+    for (const [tool, args] of [[tools[0], {}], [tools[1], { heading: 'Current direction', markdown: 'x' }]]) {
+      const result = await call('invoke', { reference: tool._meta[REF], arguments: args });
+      assert.equal(result.isError, true);
+      assert.match(result.content[0].text, expected);
+      assert(!result.content[0].text.includes('private detail'));
+    }
+  }
 });
 
 test('planned stop drains in-flight startup uploads for every server', async t => {
