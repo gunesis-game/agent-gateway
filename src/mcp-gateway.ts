@@ -15,12 +15,13 @@ type Parsed = { request: McpRequest } | { response: RpcResponse };
 export class McpGateway {
   readonly #root: McpNode;
   readonly #references: CapabilityReference;
-  readonly #tools: Tool[];
+  /** The tools of the gateway itself. */
+  readonly tools: readonly Tool[];
 
   constructor(root: McpNode, references: CapabilityReference) {
     this.#root = root;
     this.#references = references;
-    this.#tools = this.#gatewayTools(references.maxLength);
+    this.tools = this.#gatewayTools(references.maxLength);
   }
 
   /** The gateway's own tools, with reference arguments bounded by what references accept. */
@@ -92,7 +93,7 @@ export class McpGateway {
         });
       case 'tools/list':
         if (params.cursor !== undefined) return this.error(id, -32602, 'Unknown cursor');
-        return result(this.#list(this.#tools));
+        return result(this.#list(this.tools));
       case 'tools/call': {
         const args = this.#object(params.arguments ?? {});
         if (typeof params.name !== 'string') return this.error(id, -32602, 'Tool name required');
@@ -184,7 +185,7 @@ export class McpGateway {
     return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as JsonObject : undefined;
   }
 
-  #list(tools: Tool[]): JsonObject {
+  #list(tools: readonly Tool[]): JsonObject {
     return { resultType: 'complete', tools, ttlMs: 0, cacheScope: 'private' };
   }
 

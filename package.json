@@ -6,7 +6,7 @@
     "test": "node --test test/*.test.ts"
   },
   "cfInfra": {
-    "pathUrl": "https://app.invalid/agent-gateway/",
+    "pathUrl": "https://app.invalid/",
     "contract": "0.11.0"
   },
   "type": "module",

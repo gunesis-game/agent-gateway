@@ -6,6 +6,7 @@ import type { GatewayData } from './gateway-data.ts';
 import type { GatewayMessages } from './gateway-messages.ts';
 import { CapabilityReference } from './capability-reference.ts';
 import { CuratorTool } from './curator-tool.ts';
+import { HierarchyPage } from './hierarchy-page.ts';
 import { JsonMessage } from './json-message.ts';
 import { MarkdownStorage } from './markdown-storage.ts';
 import { McpGateway } from './mcp-gateway.ts';
@@ -34,11 +35,13 @@ const ROOT = {
 
 /**
  * MCP over the 'agent-gateway' hub channel: each message is one JSON-RPC request, and the answer its response.
+ * The app's own address serves people a page of the server hierarchy.
  * The composition root: it creates every service and wires each MCP server to its parent.
  */
 export class App implements HubChannel<'agent-gateway'> {
   readonly servers: readonly McpServerContract[];
   readonly #gateway: McpGateway;
+  readonly #page: HierarchyPage;
   readonly #messages: GatewayMessages;
   readonly #json = new JsonMessage();
   readonly #active = new Set<Promise<Response>>();
@@ -60,6 +63,7 @@ export class App implements HubChannel<'agent-gateway'> {
     const key = new ReferenceKey(data.path);
     const tree = new McpServerTree().build(ROOT, this.servers);
     this.#gateway = new McpGateway(tree, new CapabilityReference(() => key.get()));
+    this.#page = new HierarchyPage(tree, this.#gateway.tools);
   }
 
   async handle(context: Context): Promise<Response> {
@@ -85,8 +89,11 @@ export class App implements HubChannel<'agent-gateway'> {
 
   async #respond(context: Context): Promise<Response> {
     const state = await this.#messages.consume(context);
-    // The channel is the only way in: the app's own address serves nothing.
-    if (state === undefined) return new Response(null, { status: 404 });
+    // The channel is the only way in for MCP: the app's own address serves only the page.
+    if (state === undefined) {
+      const { method, url } = context.request;
+      return method === 'GET' && new URL(url).pathname === '/' ? this.#page.response() : new Response(null, { status: 404 });
+    }
     const message = this.#json.parse(state);
     if (message.status === 'too_large') return Response.json(this.#gateway.error(null, -32600, 'Message too large'));
     if (message.status !== 'ok') return Response.json(this.#gateway.error(null, -32700, 'Parse error'));

@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { serve } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
 import { CapabilityReference } from '../src/capability-reference.ts';
 import type { CuratorTool } from '../src/curator-tool.ts';
+import { HierarchyPage } from '../src/hierarchy-page.ts';
 import { JsonMessage } from '../src/json-message.ts';
 import { MarkdownTool } from '../src/markdown-tool.ts';
 import { McpGateway } from '../src/mcp-gateway.ts';
@@ -466,6 +467,18 @@ test('planned stop drains in-flight startup uploads for every server', async t =
   assert.deepEqual(await readdir(path), []);
 });
 
+test('the hierarchy page nests children, shows published metadata and escapes it', async () => {
+  const server = (name: string, description: string) => ({ info: { name, version: '1.0.0', description }, instructions: `Use ${name}.`, tools: [] });
+  const leaf = new McpNode(server('leaf', '<script>alert("x")</script>'));
+  const root = new McpNode(server('root', 'Root'), [new McpNode(server('branch', 'Branch'), [leaf])]);
+  const html = await new HierarchyPage(root, []).response().text();
+  assert(!html.includes('<script>'));
+  assert(html.includes('&#60;script&#62;'));
+  assert.match(html, /<h2>root<\/h2>[^]*<ul><li>[^]*<h2>branch<\/h2>[^]*<ul><li>[^]*<h2>leaf<\/h2>[^]*<\/li><\/ul><\/li><\/ul>/);
+  // The published instructions include the guidance that the gateway adds for servers with children.
+  assert.equal(html.split('assess the potential downstream impact.').length - 1, 2);
+});
+
 test('references reject tampering, wrong identity, and expiry', async () => {
   const key = randomBytes(32);
   let now = 100;
@@ -485,7 +498,7 @@ test('the signing key survives instance replacement', async t => {
   assert.deepEqual(await new ReferenceKey(folder).get(), first);
 });
 
-test('the app answers MCP messages on its hub channel, and nothing at its address', async t => {
+test('the app answers MCP messages on its hub channel, and only the hierarchy page at its address', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'gateway-root-'));
   const root = await serve({
     projects: ['.'], port: 0, identity: { user: 'alice', email: 'alice@example.test' },
@@ -581,6 +594,16 @@ test('the app answers MCP messages on its hub channel, and nothing at its addres
   assert.equal((await send('{')).error.code, -32700);
   assert.equal((await send(' '.repeat(new JsonMessage().maxBytes + 1))).error.code, -32600);
 
-  const page = await fetch(new URL('/agent-gateway/', root.origin), { method: 'POST', body: rpc('tools/list') });
-  assert.equal(page.status, 404);
+  const page = await fetch(new URL('/', root.origin));
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-type')!, /^text\/html/);
+  const html = await page.text();
+  // Each server is on the page once, below its parent.
+  const positions = [steeringServer, researchServer, analysisServer, designServer]
+    .map(server => html.indexOf(`<h2>${server.info.title}</h2>`));
+  assert(positions.every((position, index) => position > (positions[index - 1] ?? 0)));
+  assert.equal(html.split('<h2>').length - 1, 5);
+  for (const name of ['discover', 'invoke', 'overview', 'curator']) assert(html.includes(`<code>${name}</code>`));
+  assert.equal((await fetch(new URL('/', root.origin), { method: 'POST', body: rpc('tools/list') })).status, 404);
+  assert.equal((await fetch(new URL('/agent-gateway/', root.origin))).status, 404);
 });

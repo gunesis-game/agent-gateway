@@ -4,7 +4,9 @@ A TypeScript MCP application implementing progressive server-side discovery, und
 
 ## Public interface
 
-The gateway is the only MCP server. It speaks stateless MCP `2026-07-28` over the contract's `agent-gateway` hub channel, and nowhere else: its own address answers 404. Other apps send to it with a `StateProducer<'agent-gateway'>`, and programs a user has signed in to through the root. Each message is one JSON-RPC request as UTF-8 JSON, at most 256 KiB, and the answer is its JSON-RPC response. The sender's `identity`, verified by the root, is the user; `senderApp` is never trusted.
+The gateway is the only MCP server. It speaks stateless MCP `2026-07-28` over the contract's `agent-gateway` hub channel, and nowhere else. Other apps send to it with a `StateProducer<'agent-gateway'>`, and programs a user has signed in to through the root. Each message is one JSON-RPC request as UTF-8 JSON, at most 256 KiB, and the answer is its JSON-RPC response. The sender's `identity`, verified by the root, is the user; `senderApp` is never trusted.
+
+The app's own address, `/`, serves people a read-only page of the server hierarchy, with the metadata and tools that agents discover. `HierarchyPage` in `src/hierarchy-page.ts` renders it from the same tree, so an added server appears without further work. It does not show the content of overviews. Every other address answers 404.
 
 Its `tools/list` always returns two tools:
 
