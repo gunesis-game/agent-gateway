@@ -125,9 +125,10 @@ export class McpGateway {
         ? `child is not below that parent; its parent is ${this.#reference(above)}`
         : 'child is directly below the gateway; omit parent');
     }
+    const { toolGuidance } = child.server;
     const tools = child.server.tools.map(({ tool }) =>
       ({ ...tool, _meta: { ...tool._meta, [REFERENCE]: this.#reference([...path, tool.name]) } }));
-    return this.#success(this.#list(tools));
+    return this.#success({ ...(toolGuidance !== undefined ? { guidance: toolGuidance } : {}), ...this.#list(tools) });
   }
 
   /** A server or tool is referred to by its path of names, none of which can contain the separator. */

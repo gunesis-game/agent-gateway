@@ -44,6 +44,9 @@ const FILES = {
 };
 
 const TOOLS = ['overview', 'read_section', 'curate_overview', 'curate_section', 'remove_section'];
+const TOOL_GUIDANCE = 'Every server has the same standard tools: overview, read_section, curate_overview, curate_section, remove_section. '
+  + 'A tool\'s reference is its server\'s reference, a slash and the tool\'s name, so invoke them on any other server '
+  + 'without listing its tools. List another server\'s tools only if its instructions mention additional ones.';
 
 /** A server's tools by name, each called with its arguments. */
 function calls(server: McpServer, request = context) {
@@ -662,7 +665,8 @@ test('the app answers MCP messages on its hub channel, and only the hierarchy pa
   const steering = steeringEntry._meta[REF];
   const invoke = (tool: Tool, args: JsonObject) => call('invoke', { reference: tool._meta![REF], arguments: args });
   const toolsOf = async (args: JsonObject): Promise<Tool[]> => {
-    const { tools } = (await call('discover', args)).structuredContent;
+    const { tools, guidance } = (await call('discover', args)).structuredContent;
+    assert.equal(guidance, TOOL_GUIDANCE);
     assert.deepEqual(tools.map((tool: Tool) => tool.name), TOOLS);
     const read = await invoke(tools[0], {});
     assert.equal(read.isError, false);
@@ -704,7 +708,7 @@ test('the app answers MCP messages on its hub channel, and only the hierarchy pa
   const analysisRef = analyses[0]._meta[REF];
   assert.equal((await call('discover', { parent: steering, child: analysisRef })).isError, true);
   const analysisTools = await toolsOf({ parent: researchRef, child: analysisRef });
-  // As the gateway's instructions say, only the references of a server's standard tools differ from another's.
+  // As the guidance says, only the references of a server's standard tools differ from another's.
   const standard = (tools: Tool[], server: string) =>
     tools.map(tool => ({ ...tool, _meta: { ...tool._meta, [REF]: `${server}/${tool.name}` } }));
   assert.deepEqual(standard(steeringTools, analysisRef), analysisTools);

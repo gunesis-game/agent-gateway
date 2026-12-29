@@ -48,8 +48,20 @@ export abstract class McpServerContract implements McpServer {
   }
 
   get tools(): readonly LocalTool[] {
+    return [...this.#standardTools, ...this.additionalTools];
+  }
+
+  /** Saves agents from listing the standard tools again on every server. */
+  get toolGuidance(): string {
+    const names = this.#standardTools.map(({ tool }) => tool.name).join(', ');
+    return `Every server has the same standard tools: ${names}. A tool's reference is its server's reference, a slash `
+      + 'and the tool\'s name, so invoke them on any other server without listing its tools. List another server\'s '
+      + 'tools only if its instructions mention additional ones.';
+  }
+
+  get #standardTools(): readonly LocalTool[] {
     const { overview, readSection, curateOverview, curateSection, removeSection } = this.#standard;
-    return [overview, readSection, curateOverview, curateSection, removeSection, ...this.additionalTools];
+    return [overview, readSection, curateOverview, curateSection, removeSection];
   }
 
   #fill(text: string): string {
