@@ -1,7 +1,6 @@
-import type { CuratorTool } from '../../curator-tool.ts';
 import { McpServerContract } from '../../mcp-server-contract.ts';
 import type { ServerMetadata } from '../../mcp-types.ts';
-import type { OverviewTool } from '../../overview-tool.ts';
+import type { StandardTools } from '../../standard-tools.ts';
 import type { ProjectSteeringAnalysis } from '../project-steering-analysis/server.ts';
 
 /** The design of Gunesis in the context of its parent, analysis. */
@@ -18,7 +17,7 @@ export class ProjectSteeringDesign extends McpServerContract {
       + 'sound decision.',
   };
 
-  constructor(parent: ProjectSteeringAnalysis, overview: OverviewTool, curator: CuratorTool) {
-    super(overview, curator, parent);
+  constructor(parent: ProjectSteeringAnalysis, standard: StandardTools) {
+    super(standard, parent);
   }
 }

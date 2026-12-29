@@ -1,7 +1,6 @@
-import type { CuratorTool } from '../../curator-tool.ts';
 import { McpServerContract } from '../../mcp-server-contract.ts';
 import type { ServerMetadata } from '../../mcp-types.ts';
-import type { OverviewTool } from '../../overview-tool.ts';
+import type { StandardTools } from '../../standard-tools.ts';
 import type { ProjectSteeringResearch } from '../project-steering-research/server.ts';
 
 /** Analysis of Gunesis in the context of its parent, research. */
@@ -17,7 +16,7 @@ export class ProjectSteeringAnalysis extends McpServerContract {
       + 'unresolved questions and state the implications as findings, not decisions.',
   };
 
-  constructor(parent: ProjectSteeringResearch, overview: OverviewTool, curator: CuratorTool) {
-    super(overview, curator, parent);
+  constructor(parent: ProjectSteeringResearch, standard: StandardTools) {
+    super(standard, parent);
   }
 }

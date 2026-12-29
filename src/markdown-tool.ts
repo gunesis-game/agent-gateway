@@ -1,43 +1,48 @@
 import type { Context } from '../config/context.ts';
-import { readFile } from 'node:fs/promises';
-import { ToolError } from './tool-error.ts';
+import { MarkdownSections } from './markdown-sections.ts';
 import type { MarkdownStorage } from './markdown-storage.ts';
 import type { JsonObject, LocalTool, Tool } from './mcp-types.ts';
+import { ToolError } from './tool-error.ts';
 
-/** A tool that returns one Markdown document: from its storage when it has one, else the bundled file. */
+const MAX_TITLE = 100;
+
+/** A tool over one server's recorded knowledge, whose overview names the sections that exist. */
 export abstract class MarkdownTool implements LocalTool {
   abstract readonly tool: Tool;
-  readonly #source: URL;
-  readonly #storage?: MarkdownStorage;
+  protected readonly storage: MarkdownStorage;
 
-  constructor(source: URL, storage?: MarkdownStorage) {
-    this.#source = source;
-    this.#storage = storage;
+  constructor(overview: MarkdownStorage) {
+    this.storage = overview;
   }
 
-  protected readOnly(metadata: { name: string; title: string; description: string }): Tool {
-    return {
-      ...metadata,
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-      annotations: { readOnlyHint: true, openWorldHint: false },
-    };
+  abstract execute(args: JsonObject, context: JsonObject, request: Context): Promise<JsonObject>;
+
+  /** Checks the arguments against the names in the tool's own inputSchema, all of them non-empty strings. */
+  protected strings(args: JsonObject): Record<string, string> {
+    const { properties, required = [] } = this.tool.inputSchema as { properties: JsonObject; required?: string[] };
+    const names = Object.keys(properties);
+    if (Object.keys(args).some(name => !names.includes(name)) || required.some(name => !Object.hasOwn(args, name))
+      || Object.values(args).some(value => typeof value !== 'string' || !value.trim())) {
+      throw new ToolError(names.length === 0 ? `${this.tool.name} takes no arguments.`
+        : `${this.tool.name} takes only non-empty strings: ${names.map(name => required.includes(name) ? name : `${name} (optional)`).join(', ')}.`);
+    }
+    return args as Record<string, string>;
   }
 
-  async execute(args: JsonObject, _context: JsonObject, request: Context): Promise<JsonObject> {
-    if (Object.keys(args).length !== 0) throw new ToolError('Markdown tools take no arguments');
-    return { markdown: await this.read(request) };
+  /** The text of a heading, checked so that it stays one heading when written. */
+  protected title(text: string): string {
+    const title = text.trim();
+    if (title.length > MAX_TITLE || /[\r\n]/.test(title) || /^#+(?:\s|$)/.test(title)) {
+      throw new ToolError(`A heading must be one line of at most ${MAX_TITLE} characters, without ##.`);
+    }
+    return title;
   }
 
-  read(request: Context): Promise<string> {
-    return this.#storage ? this.#storage.read(request) : readFile(this.#source, 'utf8');
-  }
-
-  protected async update(request: Context, transform: (source: string) => string): Promise<void> {
-    if (!this.#storage) throw new Error('Read-only Markdown file');
-    await this.#storage.update(request, transform);
-  }
-
-  async clearCache(): Promise<void> {
-    await this.#storage?.clearCache();
+  /** Reads the latest overview, so that a section just added elsewhere is found. */
+  protected async requireSection(request: Context, heading: string): Promise<void> {
+    const { titles } = new MarkdownSections(await this.storage.latest(request), 2);
+    if (titles.includes(heading)) return;
+    throw new ToolError(`The overview has no section "${heading}". `
+      + (titles.length ? `Its sections are: ${titles.join('; ')}.` : 'It has no sections yet.'));
   }
 }

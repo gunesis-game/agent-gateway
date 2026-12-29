@@ -1,14 +1,14 @@
-import type { CuratorTool } from './curator-tool.ts';
-import type { OverviewTool } from './overview-tool.ts';
 import type { Implementation, LocalTool, McpServer, ServerMetadata } from './mcp-types.ts';
+import type { OverviewTool } from './overview-tool.ts';
+import type { StandardTools } from './standard-tools.ts';
 
 // The parent metadata a server's text may refer to, as {parent.<field>}.
 const PARENT_FIELDS = ['name', 'title', 'version', 'description', 'instructions'];
 const PLACEHOLDER = /\{parent\.([A-Za-z]+)\}/g;
 
 /**
- * All discoverable servers receive the standard overview and curator and may supply their own tools. A child
- * server's constructor also receives its parent server; a server without one sits directly below the gateway.
+ * All discoverable servers receive the standard tools and may supply their own. A child server's constructor
+ * also receives its parent server; a server without one sits directly below the gateway.
  *
  * A server's metadata text refers to its parent only through {parent.<field>} placeholders, which this contract
  * fills from the injected parent's published metadata. A parent's changed metadata therefore reaches its children.
@@ -17,14 +17,16 @@ export abstract class McpServerContract implements McpServer {
   /** This server's metadata, whose text may contain {parent.<field>} placeholders. */
   protected abstract readonly metadata: ServerMetadata;
   readonly parent?: McpServerContract;
-  readonly overview: OverviewTool;
-  readonly #curator: CuratorTool;
+  readonly #standard: StandardTools;
   protected readonly additionalTools: readonly LocalTool[] = [];
 
-  constructor(overview: OverviewTool, curator: CuratorTool, parent?: McpServerContract) {
-    this.overview = overview;
-    this.#curator = curator;
+  constructor(standard: StandardTools, parent?: McpServerContract) {
+    this.#standard = standard;
     this.parent = parent;
+  }
+
+  get overview(): OverviewTool {
+    return this.#standard.overview;
   }
 
   /** The published MCP `Implementation`, with parent placeholders filled. */
@@ -46,7 +48,8 @@ export abstract class McpServerContract implements McpServer {
   }
 
   get tools(): readonly LocalTool[] {
-    return [this.overview, this.#curator, ...this.additionalTools];
+    const { overview, readSection, curateOverview, curateSection } = this.#standard;
+    return [overview, readSection, curateOverview, curateSection, ...this.additionalTools];
   }
 
   #fill(text: string): string {

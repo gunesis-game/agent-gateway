@@ -1,11 +1,13 @@
-import type { GatewayMarkdown } from './gateway-markdown.ts';
 import type { StopContext } from '../config/stop-context.ts';
 import type { Context } from '../config/context.ts';
 import type { HubChannel } from '../config/hub-channel.ts';
 import type { GatewayData } from './gateway-data.ts';
+import type { GatewayDetails } from './gateway-details.ts';
+import type { GatewayMarkdown } from './gateway-markdown.ts';
 import type { GatewayMessages } from './gateway-messages.ts';
 import { CapabilityReference } from './capability-reference.ts';
-import { CuratorTool } from './curator-tool.ts';
+import { CurateOverviewTool } from './curate-overview-tool.ts';
+import { CurateSectionTool } from './curate-section-tool.ts';
 import { HierarchyPage } from './hierarchy-page.ts';
 import { JsonMessage } from './json-message.ts';
 import { MarkdownStorage } from './markdown-storage.ts';
@@ -13,11 +15,18 @@ import { McpGateway } from './mcp-gateway.ts';
 import type { McpServerContract } from './mcp-server-contract.ts';
 import { McpServerTree } from './mcp-server-tree.ts';
 import { OverviewTool } from './overview-tool.ts';
+import { ReadSectionTool } from './read-section-tool.ts';
 import { ReferenceKey } from './reference-key.ts';
+import { SectionVersion } from './section-version.ts';
+import type { StandardTools } from './standard-tools.ts';
 import { ProjectSteering } from './mcp-servers/project-steering/server.ts';
 import { ProjectSteeringAnalysis } from './mcp-servers/project-steering-analysis/server.ts';
 import { ProjectSteeringDesign } from './mcp-servers/project-steering-design/server.ts';
 import { ProjectSteeringResearch } from './mcp-servers/project-steering-research/server.ts';
+
+// An overview is read as a whole. Details are read by section, so only the contract's UserFiles limit applies.
+const MAX_OVERVIEW = 40 * 1024;
+const MAX_DETAIL = 10_000_000;
 
 const ROOT = {
   info: {
@@ -47,18 +56,24 @@ export class App implements HubChannel<'agent-gateway'> {
   readonly #active = new Set<Promise<Response>>();
   #startup?: Promise<void>;
 
-  constructor(data: GatewayData, messages: GatewayMessages, files: GatewayMarkdown) {
+  constructor(data: GatewayData, messages: GatewayMessages, overviews: GatewayMarkdown, details: GatewayDetails) {
     this.#messages = messages;
-    // Each server's overview and curator share the overview.md in its folder of src/mcp-servers/.
-    const markdown = (folder: string): [OverviewTool, CuratorTool] => {
-      const source = new URL(`./mcp-servers/${folder}/overview.md`, import.meta.url);
-      const storage = new MarkdownStorage(source, data.path, files);
-      return [new OverviewTool(source, storage), new CuratorTool(source, storage)];
+    const version = new SectionVersion();
+    // A server's tools share its overview and detail, each named after its folder of src/mcp-servers/.
+    const standard = (folder: string): StandardTools => {
+      const overview = new MarkdownStorage(folder, 'overview', data.path, overviews, MAX_OVERVIEW);
+      const detail = new MarkdownStorage(folder, 'detail', data.path, details, MAX_DETAIL);
+      return {
+        overview: new OverviewTool(overview),
+        readSection: new ReadSectionTool(overview, detail, version),
+        curateOverview: new CurateOverviewTool(overview),
+        curateSection: new CurateSectionTool(overview, detail, version),
+      };
     };
-    const steering = new ProjectSteering(...markdown('project-steering'));
-    const research = new ProjectSteeringResearch(steering, ...markdown('project-steering-research'));
-    const analysis = new ProjectSteeringAnalysis(research, ...markdown('project-steering-analysis'));
-    const design = new ProjectSteeringDesign(analysis, ...markdown('project-steering-design'));
+    const steering = new ProjectSteering(standard('project-steering'));
+    const research = new ProjectSteeringResearch(steering, standard('project-steering-research'));
+    const analysis = new ProjectSteeringAnalysis(research, standard('project-steering-analysis'));
+    const design = new ProjectSteeringDesign(analysis, standard('project-steering-design'));
     this.servers = [steering, research, analysis, design];
     const key = new ReferenceKey(data.path);
     const tree = new McpServerTree().build(ROOT, this.servers);
@@ -107,7 +122,7 @@ export class App implements HubChannel<'agent-gateway'> {
 
   // A storage failure on one node must not disable discovery or unrelated nodes.
   async #restore(context: Context): Promise<void> {
-    // MarkdownTool logs failures at the operation that failed.
+    // MarkdownStorage logs failures at the operation that failed.
     await Promise.allSettled(this.servers.map(server => server.overview.read(context)));
   }
 }

@@ -1,20 +1,18 @@
 import { App } from '../src/app.ts';
 import type { StopContext } from '../config/stop-context.ts';
 import type { Context } from '../config/context.ts';
-import type { GatewayMarkdown } from '../src/gateway-markdown.ts';
+import type { UserFiles } from '../config/user-files.ts';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { randomBytes } from 'node:crypto';
 import { readdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { serve } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
 import { CapabilityReference } from '../src/capability-reference.ts';
-import type { CuratorTool } from '../src/curator-tool.ts';
 import { HierarchyPage } from '../src/hierarchy-page.ts';
 import { JsonMessage } from '../src/json-message.ts';
-import { MarkdownTool } from '../src/markdown-tool.ts';
+import { MarkdownSections } from '../src/markdown-sections.ts';
 import { McpGateway } from '../src/mcp-gateway.ts';
 import { McpNode } from '../src/mcp-node.ts';
 import { McpServerContract } from '../src/mcp-server-contract.ts';
@@ -22,10 +20,10 @@ import { McpServerTree } from '../src/mcp-server-tree.ts';
 import { ProjectSteeringAnalysis } from '../src/mcp-servers/project-steering-analysis/server.ts';
 import { ReferenceKey } from '../src/reference-key.ts';
 import type { JsonObject, McpServer, RpcResponse, Tool } from '../src/mcp-types.ts';
-import type { OverviewTool } from '../src/overview-tool.ts';
+import type { StandardTools } from '../src/standard-tools.ts';
 
 const context = { identity: { user: 'alice' } } as Context;
-function userFiles(): GatewayMarkdown {
+function userFiles(): UserFiles {
   const contents = new Map<string, string>();
   return {
     async read(_, name) { return contents.get(name); },
@@ -36,8 +34,23 @@ function userFiles(): GatewayMarkdown {
 }
 
 /** The servers the app wires, with their overview cache in `path`. */
-function wired(path: string, files: GatewayMarkdown) {
-  return new App({ path }, { async consume() { return undefined; } }, files).servers;
+function wired(path: string, overviews = userFiles(), details = userFiles()) {
+  return new App({ path }, { async consume() { return undefined; } }, overviews, details).servers;
+}
+
+const TOOLS = ['overview', 'read_section', 'curate_overview', 'curate_section'];
+
+/** A server's tools by name, each called with its arguments. */
+function calls(server: McpServer, request = context) {
+  const call = (name: string) => (args: JsonObject = {}) =>
+    server.tools.find(local => local.tool.name === name)!.execute(args, {}, request);
+  return { overview: call('overview'), read: call('read_section'), summarize: call('curate_overview'), write: call('curate_section') };
+}
+
+/** The standard tools of a wired server, to construct another one with. */
+function standardTools(server: McpServer): StandardTools {
+  const [overview, readSection, curateOverview, curateSection] = server.tools;
+  return { overview, readSection, curateOverview, curateSection } as StandardTools;
 }
 
 const VERSION = '2026-07-28';
@@ -180,42 +193,45 @@ test('each server sits below the parent it received, or below the gateway', () =
   assert.throws(build([a, a]), /duplicate child server name/);
 });
 
-test('every server folder is wired into the app, with a non-empty overview and the contract tools', async t => {
+test('every server folder is wired into the app, with the standard tools over its own files', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'gateway-servers-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const files = userFiles();
-  const servers = wired(directory, files);
+  const overviews = userFiles();
+  const details = userFiles();
+  const servers = wired(directory, overviews, details);
   const folders = (await readdir(new URL('../src/mcp-servers/', import.meta.url), { withFileTypes: true }))
     .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-  for (const folder of folders) {
-    const overview = await readFile(new URL(`../src/mcp-servers/${folder}/overview.md`, import.meta.url), 'utf8');
-    assert(overview.trim(), `${folder} needs a non-empty overview.md`);
-  }
   for (const server of servers) {
-    const [overview] = server.tools;
-    assert.deepEqual(server.tools.map(local => local.tool.name), ['overview', 'curator']);
-    assert.deepEqual(overview.tool.inputSchema, { type: 'object', properties: {}, additionalProperties: false });
-    assert.deepEqual(overview.tool.annotations, { readOnlyHint: true, openWorldHint: false });
-    await overview.execute({}, {}, context);
-    await assert.rejects(overview.execute({ path: '/etc/passwd' }, {}, context), /take no arguments/);
+    const { overview, read, summarize, write } = calls(server);
+    assert.deepEqual(server.tools.map(local => local.tool.name), TOOLS);
+    assert.deepEqual(server.tools.map(local => (local.tool.annotations as JsonObject).readOnlyHint), [true, true, false, false]);
+    // Nothing is bundled: a server starts with neither file, and reading creates none.
+    assert.deepEqual(await overview(), { markdown: 'Nothing has been recorded yet.' });
+    await assert.rejects(overview({ path: '/etc/passwd' }), /overview takes no arguments/);
+    await assert.rejects(read({ heading: 'Topic' }), /It has no sections yet/);
+    assert(!(await overviews.list(context)).includes(server.info.name.replace('gunesis-', '') + '.md'));
+    await summarize({ heading: 'Topic', summary: server.info.name });
+    await write({ heading: 'Topic', subheading: 'Part', markdown: server.info.name });
   }
-  // Each folder's overview is read by exactly one wired server.
-  assert.deepEqual((await files.list(context)).toSorted(), folders.map(folder => folder + '.md').toSorted());
+  // Each folder's files belong to exactly one wired server.
+  const names = folders.map(folder => folder + '.md').toSorted();
+  assert.deepEqual((await overviews.list(context)).toSorted(), names);
+  assert.deepEqual((await details.list(context)).toSorted(), names);
+  for (const server of servers) {
+    assert.deepEqual(await calls(server).overview(), { markdown: `## Topic\n\n${server.info.name}\n` });
+    assert.equal((await calls(server).read({ heading: 'Topic' })).markdown, `### Part\n\n${server.info.name}`);
+  }
 
-  const [overview, curator] = servers[0].tools as [OverviewTool, CuratorTool];
-  const reference = join(directory, 'reference.md');
-  await writeFile(reference, '# Reference document');
-  class ReferenceTool extends MarkdownTool {
-    tool = this.readOnly({ name: 'reference', title: 'Reference', description: 'Returns a separate reference document.' });
-  }
   class Extended extends McpServerContract {
     metadata = { name: 'extended', version: '1.0.0', description: 'Extended server' };
-    override additionalTools = [new ReferenceTool(pathToFileURL(reference))];
+    override additionalTools = [{
+      tool: { name: 'reference', inputSchema: { type: 'object' } },
+      async execute() { return {}; },
+    }];
   }
-  const extended = new Extended(overview, curator);
+  const extended = new Extended(standardTools(servers[0]));
   assert.equal(extended.parent, undefined);
-  assert.deepEqual(extended.tools.map(local => local.tool.name), ['overview', 'curator', 'reference']);
-  assert.deepEqual(await extended.tools[2].execute({}, {}, context), { markdown: '# Reference document' });
+  assert.deepEqual(extended.tools.map(local => local.tool.name), [...TOOLS, 'reference']);
 
   const duplicate = { ...servers[0].tools[0].tool };
   assert.throws(() => new McpNode({
@@ -227,7 +243,7 @@ test('every server folder is wired into the app, with a non-empty overview and t
 test('metadata text reveals nothing about the servers below it', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'gateway-below-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  for (const server of wired(directory, userFiles())) {
+  for (const server of wired(directory)) {
     // The last word of a server's name says what it adds to its parent, such as "analysis".
     const topic = new RegExp(`\\b${server.info.name.split('-').at(-1)}\\b`, 'i');
     for (let above = server.parent; above; above = above.parent) {
@@ -239,7 +255,7 @@ test('metadata text reveals nothing about the servers below it', async t => {
 test('metadata text refers to the parent only through placeholders filled from the injected parent', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'gateway-parent-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const servers = wired(directory, userFiles());
+  const servers = wired(directory);
   type Written = { metadata: { name: string; title?: string; description: string; instructions?: string } };
   const written = (server: McpServerContract) => (server as unknown as Written).metadata;
   for (const server of servers.filter(server => server.parent)) {
@@ -259,11 +275,11 @@ test('metadata text refers to the parent only through placeholders filled from t
   assert.match(analysis.info.description, new RegExp(`^Project analysis in the context of ${research.info.title}\\.`));
 
   // A parent's changed metadata reaches its children with no edit of their own.
-  const [overview, curator] = analysis.tools as [OverviewTool, CuratorTool];
+  const standard = standardTools(analysis);
   class Parent extends McpServerContract {
     metadata = { name: 'renamed', title: 'Renamed research', version: '2.0.0', description: 'Changed purpose.', instructions: 'Parent steps.' };
   }
-  const child = new ProjectSteeringAnalysis(new Parent(overview, curator) as never, overview, curator);
+  const child = new ProjectSteeringAnalysis(new Parent(standard) as never, standard);
   assert.match(child.info.description, /^Project analysis in the context of Renamed research\./);
   assert.match(child.instructions!, /^Read overview in the context of the parent server, Renamed research: Changed purpose\. /);
 
@@ -271,59 +287,120 @@ test('metadata text refers to the parent only through placeholders filled from t
   class Child extends McpServerContract {
     metadata = { name: 'child', version: '1.0.0', description: 'Child of {parent.name} {parent.version}.', instructions: 'After: {parent.instructions}' };
   }
-  const below = new Child(overview, curator, new Parent(overview, curator));
+  const below = new Child(standard, new Parent(standard));
   assert.equal(below.info.description, 'Child of renamed 2.0.0.');
   assert.equal(below.instructions, 'After: Parent steps.');
   class Orphan extends McpServerContract {
     metadata = { name: 'orphan', version: '1.0.0', description: 'Below {parent.title}.' };
   }
-  assert.throws(() => new McpNode(new Orphan(overview, curator)), /orphan has no parent for \{parent\.title\}/);
+  assert.throws(() => new McpNode(new Orphan(standard)), /orphan has no parent for \{parent\.title\}/);
   class Unknown extends McpServerContract {
     metadata = { name: 'unknown', version: '1.0.0', description: 'A server', instructions: 'See {parent.websiteUrl}.' };
   }
-  assert.throws(() => new McpNode(new Unknown(overview, curator, new Parent(overview, curator))), /unknown \{parent\.websiteUrl\}/);
+  assert.throws(() => new McpNode(new Unknown(standard, new Parent(standard))), /unknown \{parent\.websiteUrl\}/);
 });
 
-test('curator preserves adjacent sections, isolates servers and persists concurrent edits', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'gateway-curator-'));
+test('sections are split at headings outside code fences, and only the written one changes', () => {
+  const source = '# Title\r\n\r\nIntro\r\n\r\n## One \r\n\r\n~~~\r\n## Fenced\r\n~~~\r\n### Deeper\r\n## Two\r\nold\r\n';
+  const sections = new MarkdownSections(source, 2);
+  assert.deepEqual(sections.titles, ['One', 'Two']);
+  assert.equal(sections.read('One'), '~~~\r\n## Fenced\r\n~~~\r\n### Deeper');
+  assert.equal(sections.read('Fenced'), undefined);
+  assert.equal(sections.write('Two', 'new\nlines'),
+    '# Title\r\n\r\nIntro\r\n\r\n## One \r\n\r\n~~~\r\n## Fenced\r\n~~~\r\n### Deeper\r\n\r\n## Two\r\n\r\nnew\r\nlines\r\n');
+  assert.equal(new MarkdownSections('', 2).write('One', 'text'), '## One\n\ntext\n');
+  assert.throws(() => new MarkdownSections('```\nopen', 2), /Unclosed code fence/);
+  assert.throws(() => new MarkdownSections('## A\n## A', 2).read('A'), /More than one heading is named "A"/);
+});
+
+test('curate_overview creates the overview, adds headings and replaces only their summaries', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'gateway-overview-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const files = userFiles();
-  const servers = wired(directory, files);
-  const research = servers.find(server => server.info.name === 'gunesis-project-steering-research')!;
-  const [overview, curator] = research.tools;
-  const edit = (args: JsonObject) => curator.execute(args, {}, context);
-  const original = await overview.execute({}, {}, context);
-  for (const args of [
-    {}, { heading: 'Missing', markdown: 'x' }, { heading: 'Godot', markdown: ' ' },
-    { heading: 'Godot', markdown: 'x', path: '../other' }, { heading: 'Godot', markdown: '## C++' },
-    { heading: 'Godot', markdown: '~~~' }, { heading: 'Godot', markdown: 'x'.repeat(40960) },
-  ]) await assert.rejects(edit(args));
-  assert.deepEqual(await overview.execute({}, {}, context), original);
+  const { overview, summarize } = calls(wired(directory, files)[0]);
+  await overview();
+  assert.deepEqual(await summarize({ heading: 'Godot', summary: 'The engine.' }),
+    { heading: 'Godot', created: true, headings: ['Godot'] });
+  assert.deepEqual(await overview(), { markdown: '## Godot\n\nThe engine.\n' });
+  // Concurrent edits run one after the other, so neither is lost.
   await Promise.all([
-    edit({ heading: 'Godot', markdown: '### Notes\n~~~\n## C++\n~~~' }),
-    edit({ heading: 'C++', markdown: 'New findings' }),
+    summarize({ heading: ' C++ ', summary: ' The language. ' }),
+    summarize({ heading: 'Godot', summary: 'The game engine.' }),
   ]);
-  assert.equal((await files.list(context)).length, 1);
-  const fresh = await mkdtemp(join(tmpdir(), 'gateway-fresh-'));
-  t.after(() => rm(fresh, { recursive: true, force: true }));
-  // Only the two edited section bodies change; every other line stays as bundled. C++ is replaced first,
-  // because the new Godot body holds a fenced "## C++" line.
-  const bundled = (await readFile(new URL('../src/mcp-servers/project-steering-research/overview.md', import.meta.url), 'utf8'))
-    .replaceAll('\r\n', '\n');
-  const section = (heading: string) => new RegExp(`^(## ${heading}[ \\t]*\\n)[\\s\\S]*?(?=^## |(?![\\s\\S]))`, 'm');
-  const expected = bundled
-    .replace(section('C\\+\\+'), '$1\nNew findings\n\n')
-    .replace(section('Godot'), '$1\n### Notes\n~~~\n## C++\n~~~\n\n');
-  const restored = wired(fresh, files);
-  for (const server of restored) {
-    const [read] = server.tools;
-    const { markdown } = await read.execute({}, {}, context);
-    if (server.info.name === research.info.name) {
-      assert.equal(String(markdown).replaceAll('\r\n', '\n').trimEnd(), expected.trimEnd());
-    } else {
-      assert(!String(markdown).includes('New findings'));
-    }
+  assert.deepEqual(await summarize({ heading: 'C++', summary: 'x'.repeat(300) }),
+    { heading: 'C++', created: false, headings: ['Godot', 'C++'] });
+  const saved = await overview();
+  assert.deepEqual(saved, { markdown: `## Godot\n\nThe game engine.\n\n## C++\n\n${'x'.repeat(300)}\n` });
+  for (const [args, message] of [
+    [{}, /takes only non-empty strings: heading, summary/],
+    [{ heading: 'Godot', summary: ' ' }, /non-empty strings/],
+    [{ heading: 'Godot', summary: 'x', path: '../other' }, /non-empty strings/],
+    [{ heading: 'Godot', summary: 'x'.repeat(301) }, /has 301 characters; the most is 300/],
+    [{ heading: 'Godot', summary: 'one\ntwo' }, /one paragraph/],
+    [{ heading: 'Godot', summary: '### Notes' }, /one paragraph/],
+    [{ heading: 'Godot', summary: '~~~' }, /Unclosed code fence/],
+    [{ heading: '## Godot', summary: 'x' }, /without ##/],
+    [{ heading: 'Godot\n## C', summary: 'x' }, /one line/],
+    [{ heading: 'x'.repeat(101), summary: 'x' }, /at most 100 characters/],
+    [{ heading: 'Godot', summary: '\ud800' }, /valid Unicode/],
+  ] as [JsonObject, RegExp][]) await assert.rejects(summarize(args), message);
+  assert.deepEqual(await overview(), saved);
+  await files.write(context, 'project-steering.md', 'x'.repeat(40 * 1024));
+  await assert.rejects(summarize({ heading: 'New', summary: 'x' }), /overview would be \d+ bytes; the most is 40960/);
+});
+
+test('sections are read and curated one subheading at a time, and stale edits are refused', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'gateway-section-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const overviews = userFiles();
+  const details = userFiles();
+  const server = calls(wired(directory, overviews, details)[0]);
+  // Another instance of the app, over the same files.
+  const elsewhere = await mkdtemp(join(tmpdir(), 'gateway-elsewhere-'));
+  t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  const other = calls(wired(elsewhere, overviews, details)[0]);
+  await assert.rejects(server.write({ heading: 'Godot', subheading: 'Notes', markdown: 'x' }), /no section "Godot"\. It has no sections yet/);
+  assert.deepEqual(await other.overview(), { markdown: 'Nothing has been recorded yet.' });
+  await server.summarize({ heading: 'Godot', summary: 'The engine.' });
+  await server.summarize({ heading: 'C++', summary: 'The language.' });
+  await assert.rejects(server.read({ heading: 'Gdot' }), /no section "Gdot"\. Its sections are: Godot; C\+\+\./);
+  assert.deepEqual(await server.read({ heading: 'Godot' }), { heading: 'Godot', markdown: '', subheadings: [] });
+
+  // A section that another instance just added is found, although its own overview is cached.
+  const added = await other.write({ heading: 'Godot', subheading: 'Notes', markdown: '\n#### Fenced\n~~~\n## C++\n### Notes\n~~~\n' });
+  assert.equal(added.created, true);
+  await server.write({ heading: 'C++', subheading: 'Notes', markdown: 'Separate' });
+  const releases = await server.write({ heading: 'Godot', subheading: 'Releases', markdown: 'First' });
+  const godot = {
+    heading: 'Godot',
+    markdown: '### Notes\n\n#### Fenced\n~~~\n## C++\n### Notes\n~~~\n\n### Releases\n\nFirst',
+    subheadings: [{ subheading: 'Notes', version: added.version }, { subheading: 'Releases', version: releases.version }],
+  };
+  assert.deepEqual(await server.read({ heading: 'Godot' }), godot);
+  assert(!(await server.overview()).markdown!.toString().includes('Notes'));
+
+  const release = { heading: 'Godot', subheading: 'Releases', markdown: 'Second' };
+  await assert.rejects(server.write(release), /already exists\. Read it with read_section/);
+  const second = await other.write({ ...release, version: releases.version });
+  assert.equal(second.created, false);
+  assert.notEqual(second.version, releases.version);
+  await assert.rejects(server.write({ ...release, markdown: 'Lost', version: releases.version }), /has changed since that version/);
+  await assert.rejects(server.write({ ...release, subheading: 'New', version: 'x' }), /does not exist in this section/);
+  // A change to one subheading leaves the version of another valid.
+  await server.write({ heading: 'Godot', subheading: 'Notes', markdown: 'Short', version: added.version });
+  assert.equal((await server.read({ heading: 'Godot' })).markdown, '### Notes\n\nShort\n\n### Releases\n\nSecond');
+  assert.equal((await server.read({ heading: 'C++' })).markdown, '### Notes\n\nSeparate');
+
+  for (const [markdown, message] of [
+    ['### Other', /Use #### or deeper/], ['## Other', /Use #### or deeper/], ['~~~', /Unclosed code fence/],
+    ['x'.repeat(40 * 1024), /section would be \d+ bytes; the most is 40960/],
+  ] as [string, RegExp][]) {
+    await assert.rejects(server.write({ heading: 'Godot', subheading: 'Large', markdown }), message);
   }
+  assert.deepEqual((await server.read({ heading: 'Godot' })).subheadings, [
+    { subheading: 'Notes', version: (await server.read({ heading: 'Godot' }) as typeof godot).subheadings[0].version },
+    { subheading: 'Releases', version: second.version },
+  ]);
 });
 
 function captureWarnings(warnings: string[]): Context {
@@ -343,13 +420,13 @@ test('startup reports a failed UserFiles read once and restores the other nodes'
     return read(ctx, name);
   };
   const state = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: META } });
-  const app = new App({ path }, { async consume() { return state; } }, files);
+  const app = new App({ path }, { async consume() { return state; } }, files, userFiles());
   assert.equal((await app.handle(request)).status, 200);
-  assert.equal((await files.list(request)).length, 3);
-  assert.deepEqual(warnings, ['project-steering.md failed during UserFiles.read (not-allowed)']);
+  assert.deepEqual((await readdir(path)).toSorted(), ['analysis', 'design', 'research'].map(name => `project-steering-${name}.overview.md`));
+  assert.deepEqual(warnings, ['project-steering overview failed during UserFiles.read (not-allowed)']);
 });
 
-test('overview hits disk, curator preserves remote changes and invalidates only its own cache', async t => {
+test('overview hits disk, curate_overview preserves remote changes and invalidates only its own cache', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'gateway-cache-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const files = userFiles();
@@ -357,19 +434,21 @@ test('overview hits disk, curator preserves remote changes and invalidates only 
   const root = servers.find(s => s.info.name === 'gunesis-project-steering')!;
   const other = servers.find(s => s !== root)!;
   const name = 'project-steering.md';
-  const path = join(folder, name);
+  const path = join(folder, 'project-steering.overview.md');
+  const original = '## Direction\n\nOld\n\n## Purpose\n\nOld\n';
+  await files.write(context, name, original);
   const read = files.read;
   let reads = 0;
   files.read = async (ctx, key) => {
     reads++;
     return read(ctx, key);
   };
-  const original = await root.overview.read(context);
+  assert.equal(await root.overview.read(context), original);
   await other.overview.read(context);
-  await files.write(context, name, original.replace('ToDo', 'External change'));
+  await files.write(context, name, original.replace(/Old\n$/, 'External change\n'));
   assert.equal(await root.overview.read(context), original);
   assert.equal(reads, 2);
-  await root.tools[1].execute({ heading: 'Current direction', markdown: 'New direction' }, {}, context);
+  await calls(root).summarize({ heading: 'Direction', summary: 'New direction' });
   await assert.rejects(readFile(path), { code: 'ENOENT' });
   await other.overview.read(context);
   assert.equal(reads, 3);
@@ -383,41 +462,30 @@ test('overview hits disk, curator preserves remote changes and invalidates only 
   assert.equal(reads, 5);
 });
 
-test('missing overviews use bundled Markdown and failed writes leave no cached edits', async t => {
+test('failed writes leave no cached edits, and a restart ignores leftover caches', async t => {
   const warnings: string[] = [];
   const context = captureWarnings(warnings);
   const folder = await mkdtemp(join(tmpdir(), 'gateway-staging-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const files = userFiles();
-  const create = (path: string) => wired(path, files);
-  const [overview, curator] = create(folder).find(s => s.info.name === 'gunesis-project-steering')!.tools;
+  const create = (path: string) => wired(path, files).find(s => s.info.name === 'gunesis-project-steering')!;
+  const { overview, summarize } = calls(create(folder), context);
   const name = 'project-steering.md';
-  const original = await readFile(new URL('../src/mcp-servers/project-steering/overview.md', import.meta.url), 'utf8');
+  const cache = join(folder, 'project-steering.overview.md');
+  await overview();
+  assert.equal(await readFile(cache, 'utf8'), '');
   const write = files.write;
-  files.write = async () => { throw Object.assign(new Error('full'), { reason: 'full' }); };
-  await assert.rejects(overview.execute({}, {}, context), /storage .* is full/);
-  assert.equal(await files.read(context, name), undefined);
-  files.write = write;
-  assert.deepEqual(await overview.execute({}, {}, context), { markdown: original });
-  assert.equal(await files.read(context, name), original);
-  assert.equal(await readFile(join(folder, name), 'utf8'), original);
   files.write = async () => { throw Object.assign(new Error('offline'), { reason: 'unavailable' }); };
-  await assert.rejects(curator.execute({ heading: 'Current direction', markdown: 'lost' }, {}, context), /storage .* is unavailable/);
-  await assert.rejects(curator.execute({ heading: 'Missing', markdown: 'lost' }, {}, context), /Section not found/);
-  assert.deepEqual(warnings, [
-    'project-steering.md failed during UserFiles.write (initial overview) (full)',
-    'project-steering.md failed during UserFiles.write (curator update) (unavailable)',
-  ]);
-  assert.equal(await files.read(context, name), original);
+  await assert.rejects(summarize({ heading: 'Direction', summary: 'lost' }), /storage .* is unavailable/);
+  assert.deepEqual(warnings, ['project-steering overview failed during UserFiles.write (unavailable)']);
+  assert.equal(await files.read(context, name), undefined);
   assert.deepEqual(await readdir(folder), []);
-  await writeFile(join(folder, name), 'interrupted');
+  await writeFile(cache, 'interrupted');
   await write(context, name, 'Remote revision');
-  const restarted = create(folder).find(s => s.info.name === 'gunesis-project-steering')!;
-  assert.equal(await restarted.overview.read(context), 'Remote revision');
-  assert.equal(await readFile(join(folder, name), 'utf8'), 'Remote revision');
-  const missing = create(join(folder, 'missing')).find(s => s.info.name === 'gunesis-project-steering')!;
-  await assert.rejects(missing.overview.read(context), { code: 'ENOENT' });
-  assert.equal(warnings.at(-1), 'project-steering.md failed during local cache write (ENOENT)');
+  assert.equal(await create(folder).overview.read(context), 'Remote revision');
+  assert.equal(await readFile(cache, 'utf8'), 'Remote revision');
+  await assert.rejects(create(join(folder, 'missing')).overview.read(context), { code: 'ENOENT' });
+  assert.equal(warnings.at(-1), 'project-steering overview failed during local cache write (ENOENT)');
 });
 
 test('callers are told why storage failed and what to do, without internal detail', async t => {
@@ -428,7 +496,7 @@ test('callers are told why storage failed and what to do, without internal detai
   let failure: object = {};
   files.read = async () => { throw Object.assign(new Error('private detail'), failure); };
   let state = '';
-  const app = new App({ path }, { async consume() { return state; } }, files);
+  const app = new App({ path }, { async consume() { return state; } }, files, userFiles());
   const call = async (name: string, args: JsonObject) => {
     state = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, _meta: META } });
     return (await (await app.handle(request)).json()).result;
@@ -443,7 +511,10 @@ test('callers are told why storage failed and what to do, without internal detai
     [{ code: 'EACCES' }, /^Capability unavailable or request could not be completed$/],
   ] as [object, RegExp][]) {
     failure = thrown;
-    for (const [tool, args] of [[tools[0], {}], [tools[1], { heading: 'Current direction', markdown: 'x' }]]) {
+    for (const [tool, args] of [
+      [tools[0], {}], [tools[1], { heading: 'Direction' }], [tools[2], { heading: 'Direction', summary: 'x' }],
+      [tools[3], { heading: 'Direction', subheading: 'Notes', markdown: 'x' }],
+    ]) {
       const result = await call('invoke', { reference: tool._meta[REF], arguments: args });
       assert.equal(result.isError, true);
       assert.match(result.content[0].text, expected);
@@ -452,21 +523,22 @@ test('callers are told why storage failed and what to do, without internal detai
   }
 });
 
-test('planned stop drains in-flight startup uploads for every server', async t => {
+test('planned stop drains in-flight startup reads for every server', async t => {
   const path = await mkdtemp(join(tmpdir(), 'gateway-stop-'));
   t.after(() => rm(path, { recursive: true, force: true }));
   const files = userFiles();
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const write = files.write;
-  files.write = async (request, name, text) => {
+  let reads = 0;
+  files.read = async request => {
     assert.equal(request, context);
     started.resolve();
     await release.promise;
-    await write(request, name, text);
+    reads++;
+    return undefined;
   };
   const state = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: META } });
-  const app = new App({ path }, { async consume() { return state; } }, files);
+  const app = new App({ path }, { async consume() { return state; } }, files, userFiles());
   const response = app.handle(context);
   await started.promise;
   let stopped = false;
@@ -475,7 +547,7 @@ test('planned stop drains in-flight startup uploads for every server', async t =
   assert.equal(stopped, false);
   release.resolve();
   await Promise.all([response, stop]);
-  assert.equal((await files.list(context)).length, 4);
+  assert.equal(reads, 4);
   assert.deepEqual(await readdir(path), []);
 });
 
@@ -528,7 +600,7 @@ test('the app answers MCP messages on its hub channel, and only the hierarchy pa
   const rpc = (method: string, params: JsonObject = {}, meta: JsonObject = META) =>
     JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: meta } });
 
-  const loaded = wired(dataDir, userFiles());
+  const loaded = wired(dataDir);
   const findServer = (name: string) => loaded.find(server => server.info.name === name)!;
   const steeringServer = findServer('gunesis-project-steering');
   const researchServer = findServer('gunesis-project-steering-research');
@@ -542,40 +614,34 @@ test('the app answers MCP messages on its hub channel, and only the hierarchy pa
   const steeringEntry = discovered.result.structuredContent.servers[0];
   assert.equal(steeringEntry.instructions, `${steeringServer.instructions}\n\n${IMPACT_GUIDANCE}`);
   const steering = steeringEntry._meta[REF];
-  const readOverview = async (args: JsonObject, folder: string) => {
-    const tools = (await call('discover', args)).structuredContent.tools;
-    assert.deepEqual(tools.map((tool: Tool) => tool.name), ['overview', 'curator']);
-    const [overview] = tools;
-    assert.deepEqual(overview.inputSchema, { type: 'object', properties: {}, additionalProperties: false });
-    assert.deepEqual(overview.annotations, { readOnlyHint: true, openWorldHint: false });
-    const read = await call('invoke', { reference: overview._meta[REF], arguments: {} });
+  const invoke = (tool: Tool, args: JsonObject) => call('invoke', { reference: tool._meta![REF], arguments: args });
+  const toolsOf = async (args: JsonObject): Promise<Tool[]> => {
+    const { tools } = (await call('discover', args)).structuredContent;
+    assert.deepEqual(tools.map((tool: Tool) => tool.name), TOOLS);
+    const read = await invoke(tools[0], {});
     assert.equal(read.isError, false);
-    assert.deepEqual(read.structuredContent, {
-      markdown: await readFile(new URL(`../src/mcp-servers/${folder}/overview.md`, import.meta.url), 'utf8'),
-    });
-    assert.equal((await call('invoke', { reference: overview._meta[REF], arguments: { unexpected: true } })).isError, true);
+    assert.deepEqual(read.structuredContent, { markdown: 'Nothing has been recorded yet.' });
+    assert.equal((await invoke(tools[0], { unexpected: true })).isError, true);
+    return tools;
   };
-  await readOverview({ child: steering }, 'project-steering');
-  const [reader, curator] = (await call('discover', { child: steering })).structuredContent.tools;
-  assert.equal(curator.annotations.readOnlyHint, false);
-  const missing = await call('invoke', {
-    reference: curator._meta[REF], arguments: { heading: 'Missing section', markdown: 'Rejected' },
-  });
+  const [overview, readSection, curateOverview, curateSection] = await toolsOf({ child: steering });
+  const missing = await invoke(readSection, { heading: 'Direction' });
   assert.equal(missing.isError, true);
-  assert.equal(missing.content[0].text, 'Section not found. Use the exact heading text without ##.');
-  const update = await call('invoke', {
-    reference: curator._meta[REF], arguments: { heading: 'Current direction', markdown: 'Revised direction' },
-  });
-  assert.deepEqual(update.structuredContent, { heading: 'Current direction', updated: true, guidance: IMPACT_GUIDANCE });
+  assert.equal(missing.content[0].text, 'The overview has no section "Direction". It has no sections yet.');
+  const update = await invoke(curateOverview, { heading: 'Direction', summary: 'Where it is going.' });
+  assert.deepEqual(update.structuredContent, { heading: 'Direction', created: true, headings: ['Direction'], guidance: IMPACT_GUIDANCE });
   assert.deepEqual(JSON.parse(update.content[0].text), update.structuredContent);
-  const revised = await call('invoke', { reference: reader._meta[REF], arguments: {} });
-  assert.match(revised.structuredContent.markdown, /## Current direction\s+Revised direction/);
+  const { version, ...written } = (await invoke(curateSection, { heading: 'Direction', subheading: 'Now', markdown: 'The detail.' })).structuredContent;
+  assert.deepEqual(written, { heading: 'Direction', subheading: 'Now', created: true, guidance: IMPACT_GUIDANCE });
+  assert.deepEqual((await invoke(overview, {})).structuredContent, { markdown: '## Direction\n\nWhere it is going.\n' });
+  assert.deepEqual((await invoke(readSection, { heading: 'Direction' })).structuredContent,
+    { heading: 'Direction', markdown: '### Now\n\nThe detail.', subheadings: [{ subheading: 'Now', version }] });
   // Research receives project steering as its parent, so it is listed below it.
   const below = (await call('discover', { parent: steering })).structuredContent.servers;
   assert.deepEqual(below.map((server: JsonObject) => server.serverInfo), [researchServer.info]);
   assert.equal(below[0].instructions, `${researchServer.instructions}\n\n${IMPACT_GUIDANCE}`);
   assert(!JSON.stringify(below).includes(analysisServer.info.name));
-  await readOverview({ parent: steering, child: below[0]._meta[REF] }, 'project-steering-research');
+  await toolsOf({ parent: steering, child: below[0]._meta[REF] });
 
   // Analysis is in the context of research and can only be discovered as its direct child.
   const researchRef = below[0]._meta[REF];
@@ -585,7 +651,7 @@ test('the app answers MCP messages on its hub channel, and only the hierarchy pa
   assert(!JSON.stringify(analyses).includes(designServer.info.name));
   const analysisRef = analyses[0]._meta[REF];
   assert.equal((await call('discover', { parent: steering, child: analysisRef })).isError, true);
-  await readOverview({ parent: researchRef, child: analysisRef }, 'project-steering-analysis');
+  await toolsOf({ parent: researchRef, child: analysisRef });
 
   // Design is in the context of analysis, not a direct child of research.
   const designs = (await call('discover', { parent: analysisRef })).structuredContent.servers;
@@ -593,13 +659,10 @@ test('the app answers MCP messages on its hub channel, and only the hierarchy pa
   assert.equal(designs[0].instructions, designServer.instructions);
   const designRef = designs[0]._meta[REF];
   assert.equal((await call('discover', { parent: researchRef, child: designRef })).isError, true);
-  await readOverview({ parent: analysisRef, child: designRef }, 'project-steering-design');
   // Design has no children, so its edits have no downstream impact to assess.
-  const [, designCurator] = (await call('discover', { parent: analysisRef, child: designRef })).structuredContent.tools;
-  const designUpdate = await call('invoke', {
-    reference: designCurator._meta[REF], arguments: { heading: 'Design decisions', markdown: 'Revised design' },
-  });
-  assert.deepEqual(designUpdate.structuredContent, { heading: 'Design decisions', updated: true });
+  const [, , designCurator] = await toolsOf({ parent: analysisRef, child: designRef });
+  const designUpdate = await invoke(designCurator, { heading: 'Decisions', summary: 'What was decided.' });
+  assert.deepEqual(designUpdate.structuredContent, { heading: 'Decisions', created: true, headings: ['Decisions'] });
 
   const unsupported = await send(rpc('tools/list', {}, { ...META, 'io.modelcontextprotocol/protocolVersion': '2020-01-01' }));
   assert.equal(unsupported.error.code, -32022);
@@ -615,7 +678,7 @@ test('the app answers MCP messages on its hub channel, and only the hierarchy pa
     .map(server => html.indexOf(`<h2>${server.info.title}</h2>`));
   assert(positions.every((position, index) => position > (positions[index - 1] ?? 0)));
   assert.equal(html.split('<h2>').length - 1, 5);
-  for (const name of ['discover', 'invoke', 'overview', 'curator']) assert(html.includes(`<code>${name}</code>`));
+  for (const name of ['discover', 'invoke', ...TOOLS]) assert(html.includes(`<code>${name}</code>`));
   assert.equal((await fetch(new URL('/', root.origin), { method: 'POST', body: rpc('tools/list') })).status, 404);
   assert.equal((await fetch(new URL('/agent-gateway/', root.origin))).status, 404);
 });
