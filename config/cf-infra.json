@@ -1,9 +1,11 @@
 {
   "files": {
-    "bootstrap.ts": "92535ac5872a78dedb4cae3049c2a466b8d3cfef8539b4aab486d0c4d02131b1",
+    "bootstrap.ts": "5c9645a1eecae25eb41fd44a201623065335945491f205f08378aa25cf66e233",
     "context.ts": "fbbd41da2bab0c50a85d1ed8e764ed288f36273b90dc512167a0ce10713906d5",
     "error-log-queue.ts": "0026670e0c5e12c6d1a2a57de2d2383726603c879d09ef9b9305feee3a94c85c",
-    "folder.ts": "b5b6a4a0490e1a4471427dd3dee50f70981b0b6de4aaf3c44a8a7bbc00196c4b",
+    "file-share-error.ts": "3055e1dfaf47499231dd89c3066bf1716ce3720540daee5a1b30ccc42b57f515",
+    "file-share.ts": "7740e2b829e122a11b49be53714941273c5c25a3f3ffcadf704fb4770075b1b1",
+    "folder.ts": "50803863086824616930a7369f7e69b3e8f25e8968e4d5f413ecc20476eb8cd5",
     "group-channel.ts": "3af446ac6213c786b35149518673882c74f872a554bca18f132596d47fdebd38",
     "hub-channel.ts": "5534de788a67bb60b8145bad557bd08b03bc76a7b16318eb320af91f023374e5",
     "identity.ts": "47febbb5b0fe58006efd062aef7915270a5f40859bdb34bf6522a4bb6f2b6862",
@@ -13,7 +15,7 @@
     "mount.ts": "a695a9829cf596d9d6d3807596e2458168930c74ce5a427e935cc2c02af0ce76",
     "state-consumer.ts": "ecc7327d836954f1d302263629e3ca76782e3af49a1520c0eda2d33e63b17e5e",
     "state-producer.ts": "c1440e41ff4abae28f024eb677e5c079ff25dfa141477e1d5471b038399834b5",
-    "stop-context.ts": "7c476b1aa469e1c6e2277d1d8330b903cc74deb32993f42260b639b6857f5e1b",
+    "stop-context.ts": "6140346b9eb965692d40e1fcab2eabd1c965595c5595ab2311ff59410912fff6",
     "user-files-error.ts": "32c3dd0b8588020cdc075e9d65f6f5b763e64a94218dacab1c7eda4b9b3ebdcd",
     "user-files.ts": "f5a311dc77210d8a08c0c3fbaf2afec2dfc22e436a70166bfbbc49e763b9547a",
     "warn-log-queue.ts": "cd59a8c2398035560410803158b870b82f0a3c210b1b617fe679f5e19d5c0689"
