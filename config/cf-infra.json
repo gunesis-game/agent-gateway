@@ -1,6 +1,7 @@
 {
   "files": {
-    "bootstrap.ts": "5c9645a1eecae25eb41fd44a201623065335945491f205f08378aa25cf66e233",
+    "bootstrap.ts": "e191254f71cc7c554c0371feae212222a00550e8b558f3f86cd6a84568eeeb16",
+    "child-processes.ts": "864971309a1ef928aa8d00906e973dae28885e5939ef03ec5176c43f5ef05cd9",
     "context.ts": "fbbd41da2bab0c50a85d1ed8e764ed288f36273b90dc512167a0ce10713906d5",
     "error-log-queue.ts": "0026670e0c5e12c6d1a2a57de2d2383726603c879d09ef9b9305feee3a94c85c",
     "file-share-error.ts": "3055e1dfaf47499231dd89c3066bf1716ce3720540daee5a1b30ccc42b57f515",

@@ -7,7 +7,7 @@
   },
   "cfInfra": {
     "pathUrl": "https://app.invalid/",
-    "contract": "0.12.0"
+    "contract": "0.13.0"
   },
   "type": "module",
   "engines": {
