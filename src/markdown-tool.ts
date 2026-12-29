@@ -38,10 +38,12 @@ export abstract class MarkdownTool implements LocalTool {
     return title;
   }
 
-  /** Reads the latest overview, so that a section just added elsewhere is found. */
-  protected async requireSection(request: Context, heading: string): Promise<void> {
-    const { titles } = new MarkdownSections(await this.storage.latest(request), 2);
-    if (titles.includes(heading)) return;
+  /** The summary of a section that must exist, from the latest overview, so that one just added elsewhere is found. */
+  protected async summary(request: Context, heading: string): Promise<string> {
+    const sections = new MarkdownSections(await this.storage.latest(request), 2);
+    const summary = sections.read(heading);
+    if (summary !== undefined) return summary;
+    const { titles } = sections;
     throw new ToolError(`The overview has no section "${heading}". `
       + (titles.length ? `Its sections are: ${titles.join('; ')}.` : 'It has no sections yet.'));
   }

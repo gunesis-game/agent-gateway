@@ -31,23 +31,31 @@ function userFiles(): UserFiles {
 }
 
 /** The servers the app wires, with their overview cache in `path`. */
-function wired(path: string, overviews = userFiles(), details = userFiles()) {
-  return new App({ path }, { async consume() { return undefined; } }, overviews, details).servers;
+function wired(path: string, files = userFiles()) {
+  return new App({ path }, { async consume() { return undefined; } }, files).servers;
 }
 
-const TOOLS = ['overview', 'read_section', 'curate_overview', 'curate_section'];
+/** The permanent names of each server's overview and detail. */
+const FILES = {
+  steering: ['b86346208c14428ea2a03a7ba4bdb12c', '6b49efdaa6944bc6a9f949edc3af84d7'],
+  research: ['c22aed1c88cc4505a2db21f8fa982dd3', '968654c457f84f049fa0481a801bfca7'],
+  analysis: ['d8311b617aaf4dd5a6ce7118260caa5d', 'dcffb78d6db8489cbdc5d35ca7822790'],
+  design: ['d7c1fffcb89647fcaecd04cfa3e23381', '80c45526d74749b6ae72e129fe733c47'],
+};
+
+const TOOLS = ['overview', 'read_section', 'curate_overview', 'curate_section', 'remove_section'];
 
 /** A server's tools by name, each called with its arguments. */
 function calls(server: McpServer, request = context) {
   const call = (name: string) => (args: JsonObject = {}) =>
     server.tools.find(local => local.tool.name === name)!.execute(args, {}, request);
-  return { overview: call('overview'), read: call('read_section'), summarize: call('curate_overview'), write: call('curate_section') };
+  return { overview: call('overview'), read: call('read_section'), summarize: call('curate_overview'), write: call('curate_section'), remove: call('remove_section') };
 }
 
 /** The standard tools of a wired server, to construct another one with. */
 function standardTools(server: McpServer): StandardTools {
-  const [overview, readSection, curateOverview, curateSection] = server.tools;
-  return { overview, readSection, curateOverview, curateSection } as StandardTools;
+  const [overview, readSection, curateOverview, curateSection, removeSection] = server.tools;
+  return { overview, readSection, curateOverview, curateSection, removeSection } as StandardTools;
 }
 
 const VERSION = '2026-07-28';
@@ -196,27 +204,26 @@ test('each server sits below the parent it received, or below the gateway', () =
 test('every server folder is wired into the app, with the standard tools over its own files', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'gateway-servers-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const overviews = userFiles();
-  const details = userFiles();
-  const servers = wired(directory, overviews, details);
+  const files = userFiles();
+  const servers = wired(directory, files);
   const folders = (await readdir(new URL('../src/mcp-servers/', import.meta.url), { withFileTypes: true }))
     .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+  assert.equal(servers.length, folders.length);
   for (const server of servers) {
     const { overview, read, summarize, write } = calls(server);
+    const before = await files.list(context);
     assert.deepEqual(server.tools.map(local => local.tool.name), TOOLS);
-    assert.deepEqual(server.tools.map(local => (local.tool.annotations as JsonObject).readOnlyHint), [true, true, false, false]);
+    assert.deepEqual(server.tools.map(local => (local.tool.annotations as JsonObject).readOnlyHint), [true, true, false, false, false]);
     // Nothing is bundled: a server starts with neither file, and reading creates none.
     assert.deepEqual(await overview(), { markdown: 'Nothing has been recorded yet.' });
     await assert.rejects(overview({ path: '/etc/passwd' }), /overview takes no arguments/);
     await assert.rejects(read({ heading: 'Topic' }), /It has no sections yet/);
-    assert(!(await overviews.list(context)).includes(server.info.name.replace('gunesis-', '') + '.md'));
+    assert.deepEqual(await files.list(context), before);
     await summarize({ heading: 'Topic', summary: server.info.name });
     await write({ heading: 'Topic', subheading: 'Part', markdown: server.info.name });
   }
-  // Each folder's files belong to exactly one wired server.
-  const names = folders.map(folder => folder + '.md').toSorted();
-  assert.deepEqual((await overviews.list(context)).toSorted(), names);
-  assert.deepEqual((await details.list(context)).toSorted(), names);
+  // No two files share a name, and no name has changed, which would disconnect a server from what is recorded.
+  assert.deepEqual((await files.list(context)).toSorted(), Object.values(FILES).flat().toSorted());
   for (const server of servers) {
     assert.deepEqual(await calls(server).overview(), { markdown: `## Topic\n\n${server.info.name}\n` });
     assert.equal((await calls(server).read({ heading: 'Topic' })).markdown, `### Part\n\n${server.info.name}`);
@@ -345,38 +352,41 @@ test('curate_overview creates the overview, adds headings and replaces only thei
     [{ heading: 'Godot', summary: '\ud800' }, /valid Unicode/],
   ] as [JsonObject, RegExp][]) await assert.rejects(summarize(args), message);
   assert.deepEqual(await overview(), saved);
-  await files.write(context, 'project-steering.md', 'x'.repeat(40 * 1024));
-  await assert.rejects(summarize({ heading: 'New', summary: 'x' }), /overview would be \d+ bytes; the most is 40960/);
+  await files.write(context, FILES.steering[0], 'x'.repeat(40 * 1024));
+  await assert.rejects(summarize({ heading: 'New', summary: 'x' }), /text would be \d+ bytes; the most is 40960/);
 });
 
 test('sections are read and curated one subheading at a time, and stale edits are refused', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'gateway-section-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const overviews = userFiles();
-  const details = userFiles();
-  const server = calls(wired(directory, overviews, details)[0]);
+  const files = userFiles();
+  const server = calls(wired(directory, files)[0]);
   // Another instance of the app, over the same files.
   const elsewhere = await mkdtemp(join(tmpdir(), 'gateway-elsewhere-'));
   t.after(() => rm(elsewhere, { recursive: true, force: true }));
-  const other = calls(wired(elsewhere, overviews, details)[0]);
+  const other = calls(wired(elsewhere, files)[0]);
   await assert.rejects(server.write({ heading: 'Godot', subheading: 'Notes', markdown: 'x' }), /no section "Godot"\. It has no sections yet/);
   assert.deepEqual(await other.overview(), { markdown: 'Nothing has been recorded yet.' });
   await server.summarize({ heading: 'Godot', summary: 'The engine.' });
   await server.summarize({ heading: 'C++', summary: 'The language.' });
   await assert.rejects(server.read({ heading: 'Gdot' }), /no section "Gdot"\. Its sections are: Godot; C\+\+\./);
-  assert.deepEqual(await server.read({ heading: 'Godot' }), { heading: 'Godot', markdown: '', subheadings: [] });
+  const { version: empty, ...unwritten } = await server.read({ heading: 'Godot' });
+  assert.deepEqual(unwritten, { heading: 'Godot', summary: 'The engine.', markdown: '', subheadings: [] });
 
   // A section that another instance just added is found, although its own overview is cached.
   const added = await other.write({ heading: 'Godot', subheading: 'Notes', markdown: '\n#### Fenced\n~~~\n## C++\n### Notes\n~~~\n' });
   assert.equal(added.created, true);
   await server.write({ heading: 'C++', subheading: 'Notes', markdown: 'Separate' });
   const releases = await server.write({ heading: 'Godot', subheading: 'Releases', markdown: 'First' });
+  const { version: whole, ...section } = await server.read({ heading: 'Godot' });
+  assert.notEqual(whole, empty);
   const godot = {
     heading: 'Godot',
+    summary: 'The engine.',
     markdown: '### Notes\n\n#### Fenced\n~~~\n## C++\n### Notes\n~~~\n\n### Releases\n\nFirst',
     subheadings: [{ subheading: 'Notes', version: added.version }, { subheading: 'Releases', version: releases.version }],
   };
-  assert.deepEqual(await server.read({ heading: 'Godot' }), godot);
+  assert.deepEqual(section, godot);
   assert(!(await server.overview()).markdown!.toString().includes('Notes'));
 
   const release = { heading: 'Godot', subheading: 'Releases', markdown: 'Second' };
@@ -408,6 +418,48 @@ function captureWarnings(warnings: string[]): Context {
   return { ...context, logger: { warn } } as Context;
 }
 
+test('remove_section removes one subheading or a whole section, and only the version that was read', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'gateway-remove-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const files = userFiles();
+  const { overview, read, summarize, write, remove } = calls(wired(directory, files)[0]);
+  type Section = { version: string; markdown: string; subheadings: { version: string }[] };
+  const section = async (heading: string) => await read({ heading }) as Section;
+  await summarize({ heading: 'Godot', summary: 'The engine.' });
+  await summarize({ heading: 'C++', summary: 'The language.' });
+  await write({ heading: 'Godot', subheading: 'Notes', markdown: 'One' });
+  await write({ heading: 'Godot', subheading: 'Releases', markdown: 'Two' });
+  await write({ heading: 'C++', subheading: 'Notes', markdown: 'Three' });
+
+  const { version, subheadings: [notes, releases] } = await section('Godot');
+  for (const [args, message] of [
+    [{ heading: 'Godot' }, /takes only non-empty strings: heading, subheading \(optional\), version/],
+    [{ heading: 'Missing', version }, /no section "Missing"/],
+    [{ heading: 'Godot', subheading: 'Missing', version }, /does not exist in this section/],
+    // The version of one thing does not remove another.
+    [{ heading: 'Godot', subheading: 'Notes', version }, /has changed since that version/],
+    [{ heading: 'Godot', version: notes.version }, /has changed since that version/],
+  ] as [JsonObject, RegExp][]) await assert.rejects(remove(args), message);
+
+  assert.deepEqual(await remove({ heading: 'Godot', subheading: 'Notes', version: notes.version }),
+    { heading: 'Godot', subheading: 'Notes', removed: true });
+  assert.equal((await section('Godot')).markdown, '### Releases\n\nTwo');
+  await assert.rejects(remove({ heading: 'Godot', version }), /has changed since that version/);
+  // A changed summary also makes the version of the whole section old.
+  const stale = (await section('Godot')).version;
+  await summarize({ heading: 'Godot', summary: 'The game engine.' });
+  await assert.rejects(remove({ heading: 'Godot', version: stale }), /has changed since that version/);
+  await remove({ heading: 'Godot', subheading: 'Releases', version: releases.version });
+  assert.equal(await files.read(context, FILES.steering[1]), '## C++\n\n### Notes\n\nThree\n');
+
+  // A section without detail, and then the last one, after which no file is left.
+  assert.deepEqual(await remove({ heading: 'Godot', version: (await section('Godot')).version }), { heading: 'Godot', removed: true });
+  assert.deepEqual(await overview(), { markdown: '## C++\n\nThe language.\n' });
+  await remove({ heading: 'C++', version: (await section('C++')).version });
+  assert.deepEqual(await overview(), { markdown: 'Nothing has been recorded yet.' });
+  assert.deepEqual(await files.list(context), []);
+});
+
 test('startup reports a failed UserFiles read once and restores the other nodes', async t => {
   const path = await mkdtemp(join(tmpdir(), 'gateway-restore-'));
   t.after(() => rm(path, { recursive: true, force: true }));
@@ -416,14 +468,14 @@ test('startup reports a failed UserFiles read once and restores the other nodes'
   const files = userFiles();
   const read = files.read;
   files.read = async (ctx, name) => {
-    if (name === 'project-steering.md') throw Object.assign(new Error('private'), { reason: 'not-allowed' });
+    if (name === FILES.steering[0]) throw Object.assign(new Error('private'), { reason: 'not-allowed' });
     return read(ctx, name);
   };
   const state = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: META } });
-  const app = new App({ path }, { async consume() { return state; } }, files, userFiles());
+  const app = new App({ path }, { async consume() { return state; } }, files);
   assert.equal((await app.handle(request)).status, 200);
-  assert.deepEqual((await readdir(path)).toSorted(), ['analysis', 'design', 'research'].map(name => `project-steering-${name}.overview.md`));
-  assert.deepEqual(warnings, ['project-steering overview failed during UserFiles.read (not-allowed)']);
+  assert.deepEqual((await readdir(path)).toSorted(), [FILES.research, FILES.analysis, FILES.design].map(([overview]) => overview).toSorted());
+  assert.deepEqual(warnings, [`${FILES.steering[0]} failed during UserFiles.read (not-allowed)`]);
 });
 
 test('overview hits disk, curate_overview preserves remote changes and invalidates only its own cache', async t => {
@@ -433,8 +485,8 @@ test('overview hits disk, curate_overview preserves remote changes and invalidat
   const servers = wired(folder, files);
   const root = servers.find(s => s.info.name === 'gunesis-project-steering')!;
   const other = servers.find(s => s !== root)!;
-  const name = 'project-steering.md';
-  const path = join(folder, 'project-steering.overview.md');
+  const [name] = FILES.steering;
+  const path = join(folder, name);
   const original = '## Direction\n\nOld\n\n## Purpose\n\nOld\n';
   await files.write(context, name, original);
   const read = files.read;
@@ -460,6 +512,11 @@ test('overview hits disk, curate_overview preserves remote changes and invalidat
   await rm(path);
   assert.equal(await root.overview.read(context), updated);
   assert.equal(reads, 5);
+  // An edit that another instance already made still refreshes what this one shows.
+  const changed = updated.replace('New direction', 'Changed elsewhere');
+  await files.write(context, name, changed);
+  await calls(root).summarize({ heading: 'Direction', summary: 'Changed elsewhere' });
+  assert.equal(await root.overview.read(context), changed);
 });
 
 test('failed writes leave no cached edits, and a restart ignores leftover caches', async t => {
@@ -470,14 +527,14 @@ test('failed writes leave no cached edits, and a restart ignores leftover caches
   const files = userFiles();
   const create = (path: string) => wired(path, files).find(s => s.info.name === 'gunesis-project-steering')!;
   const { overview, summarize } = calls(create(folder), context);
-  const name = 'project-steering.md';
-  const cache = join(folder, 'project-steering.overview.md');
+  const [name] = FILES.steering;
+  const cache = join(folder, name);
   await overview();
   assert.equal(await readFile(cache, 'utf8'), '');
   const write = files.write;
   files.write = async () => { throw Object.assign(new Error('offline'), { reason: 'unavailable' }); };
   await assert.rejects(summarize({ heading: 'Direction', summary: 'lost' }), /storage .* is unavailable/);
-  assert.deepEqual(warnings, ['project-steering overview failed during UserFiles.write (unavailable)']);
+  assert.deepEqual(warnings, [`${name} failed during UserFiles.write (unavailable)`]);
   assert.equal(await files.read(context, name), undefined);
   assert.deepEqual(await readdir(folder), []);
   await writeFile(cache, 'interrupted');
@@ -485,7 +542,7 @@ test('failed writes leave no cached edits, and a restart ignores leftover caches
   assert.equal(await create(folder).overview.read(context), 'Remote revision');
   assert.equal(await readFile(cache, 'utf8'), 'Remote revision');
   await assert.rejects(create(join(folder, 'missing')).overview.read(context), { code: 'ENOENT' });
-  assert.equal(warnings.at(-1), 'project-steering overview failed during local cache write (ENOENT)');
+  assert.equal(warnings.at(-1), `${name} failed during local cache write (ENOENT)`);
 });
 
 test('callers are told why storage failed and what to do, without internal detail', async t => {
@@ -496,7 +553,7 @@ test('callers are told why storage failed and what to do, without internal detai
   let failure: object = {};
   files.read = async () => { throw Object.assign(new Error('private detail'), failure); };
   let state = '';
-  const app = new App({ path }, { async consume() { return state; } }, files, userFiles());
+  const app = new App({ path }, { async consume() { return state; } }, files);
   const call = async (name: string, args: JsonObject) => {
     state = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, _meta: META } });
     return (await (await app.handle(request)).json()).result;
@@ -513,7 +570,7 @@ test('callers are told why storage failed and what to do, without internal detai
     failure = thrown;
     for (const [tool, args] of [
       [tools[0], {}], [tools[1], { heading: 'Direction' }], [tools[2], { heading: 'Direction', summary: 'x' }],
-      [tools[3], { heading: 'Direction', subheading: 'Notes', markdown: 'x' }],
+      [tools[3], { heading: 'Direction', subheading: 'Notes', markdown: 'x' }], [tools[4], { heading: 'Direction', version: 'x' }],
     ]) {
       const result = await call('invoke', { reference: tool._meta[REF], arguments: args });
       assert.equal(result.isError, true);
@@ -538,7 +595,7 @@ test('planned stop drains in-flight startup reads for every server', async t => 
     return undefined;
   };
   const state = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: META } });
-  const app = new App({ path }, { async consume() { return state; } }, files, userFiles());
+  const app = new App({ path }, { async consume() { return state; } }, files);
   const response = app.handle(context);
   await started.promise;
   let stopped = false;
@@ -605,7 +662,7 @@ test('the app answers MCP messages on its hub channel, and only the hierarchy pa
     assert.equal((await invoke(tools[0], { unexpected: true })).isError, true);
     return tools;
   };
-  const [overview, readSection, curateOverview, curateSection] = await toolsOf({ child: steering });
+  const [overview, readSection, curateOverview, curateSection, removeSection] = await toolsOf({ child: steering });
   const missing = await invoke(readSection, { heading: 'Direction' });
   assert.equal(missing.isError, true);
   assert.equal(missing.content[0].text, 'The overview has no section "Direction". It has no sections yet.');
@@ -615,8 +672,13 @@ test('the app answers MCP messages on its hub channel, and only the hierarchy pa
   const { version, ...written } = (await invoke(curateSection, { heading: 'Direction', subheading: 'Now', markdown: 'The detail.' })).structuredContent;
   assert.deepEqual(written, { heading: 'Direction', subheading: 'Now', created: true, guidance: IMPACT_GUIDANCE });
   assert.deepEqual((await invoke(overview, {})).structuredContent, { markdown: '## Direction\n\nWhere it is going.\n' });
-  assert.deepEqual((await invoke(readSection, { heading: 'Direction' })).structuredContent,
-    { heading: 'Direction', markdown: '### Now\n\nThe detail.', subheadings: [{ subheading: 'Now', version }] });
+  const { version: whole, ...read } = (await invoke(readSection, { heading: 'Direction' })).structuredContent;
+  assert.deepEqual(read, {
+    heading: 'Direction', summary: 'Where it is going.', markdown: '### Now\n\nThe detail.', subheadings: [{ subheading: 'Now', version }],
+  });
+  assert.deepEqual((await invoke(removeSection, { heading: 'Direction', version: whole })).structuredContent,
+    { heading: 'Direction', removed: true, guidance: IMPACT_GUIDANCE });
+  assert.deepEqual((await invoke(overview, {})).structuredContent, { markdown: 'Nothing has been recorded yet.' });
   // Research receives project steering as its parent, so it is listed below it.
   const below = (await call('discover', { parent: steering })).structuredContent.servers;
   assert.deepEqual(below.map((server: JsonObject) => server.serverInfo), [researchServer.info]);

@@ -2,7 +2,6 @@ import type { StopContext } from '../config/stop-context.ts';
 import type { Context } from '../config/context.ts';
 import type { HubChannel } from '../config/hub-channel.ts';
 import type { GatewayData } from './gateway-data.ts';
-import type { GatewayDetails } from './gateway-details.ts';
 import type { GatewayMarkdown } from './gateway-markdown.ts';
 import type { GatewayMessages } from './gateway-messages.ts';
 import { CurateOverviewTool } from './curate-overview-tool.ts';
@@ -15,6 +14,7 @@ import type { McpServerContract } from './mcp-server-contract.ts';
 import { McpServerTree } from './mcp-server-tree.ts';
 import { OverviewTool } from './overview-tool.ts';
 import { ReadSectionTool } from './read-section-tool.ts';
+import { RemoveSectionTool } from './remove-section-tool.ts';
 import { SectionVersion } from './section-version.ts';
 import type { StandardTools } from './standard-tools.ts';
 import { ProjectSteering } from './mcp-servers/project-steering/server.ts';
@@ -25,6 +25,17 @@ import { ProjectSteeringResearch } from './mcp-servers/project-steering-research
 // An overview is read as a whole. Details are read by section, so only the contract's UserFiles limit applies.
 const MAX_OVERVIEW = 40 * 1024;
 const MAX_DETAIL = 10_000_000;
+
+/**
+ * The names of each server's files in UserFiles: UUIDs without hyphens, which fit the 32 characters a name may have.
+ * They are permanent. A server keeps its files when it is renamed, and loses them when its UUID here changes.
+ */
+const FILES = {
+  steering: { overview: 'b86346208c14428ea2a03a7ba4bdb12c', detail: '6b49efdaa6944bc6a9f949edc3af84d7' },
+  research: { overview: 'c22aed1c88cc4505a2db21f8fa982dd3', detail: '968654c457f84f049fa0481a801bfca7' },
+  analysis: { overview: 'd8311b617aaf4dd5a6ce7118260caa5d', detail: 'dcffb78d6db8489cbdc5d35ca7822790' },
+  design: { overview: 'd7c1fffcb89647fcaecd04cfa3e23381', detail: '80c45526d74749b6ae72e129fe733c47' },
+};
 
 const ROOT = {
   info: {
@@ -40,6 +51,8 @@ const ROOT = {
   tools: [],
 };
 
+type ServerFiles = { overview: string; detail: string };
+
 /**
  * MCP over the 'agent-gateway' hub channel: each message is one JSON-RPC request, and the answer its response.
  * The app's own address serves people a page of the server hierarchy.
@@ -54,24 +67,25 @@ export class App implements HubChannel<'agent-gateway'> {
   readonly #active = new Set<Promise<Response>>();
   #startup?: Promise<void>;
 
-  constructor(data: GatewayData, messages: GatewayMessages, overviews: GatewayMarkdown, details: GatewayDetails) {
+  constructor(data: GatewayData, messages: GatewayMessages, markdown: GatewayMarkdown) {
     this.#messages = messages;
     const version = new SectionVersion();
-    // A server's tools share its overview and detail, each named after its folder of src/mcp-servers/.
-    const standard = (folder: string): StandardTools => {
-      const overview = new MarkdownStorage(folder, 'overview', data.path, overviews, MAX_OVERVIEW);
-      const detail = new MarkdownStorage(folder, 'detail', data.path, details, MAX_DETAIL);
+    // A server's tools share its two files.
+    const standard = (files: ServerFiles): StandardTools => {
+      const overview = new MarkdownStorage(files.overview, data.path, markdown, MAX_OVERVIEW);
+      const detail = new MarkdownStorage(files.detail, data.path, markdown, MAX_DETAIL);
       return {
         overview: new OverviewTool(overview),
         readSection: new ReadSectionTool(overview, detail, version),
         curateOverview: new CurateOverviewTool(overview),
         curateSection: new CurateSectionTool(overview, detail, version),
+        removeSection: new RemoveSectionTool(overview, detail, version),
       };
     };
-    const steering = new ProjectSteering(standard('project-steering'));
-    const research = new ProjectSteeringResearch(steering, standard('project-steering-research'));
-    const analysis = new ProjectSteeringAnalysis(research, standard('project-steering-analysis'));
-    const design = new ProjectSteeringDesign(analysis, standard('project-steering-design'));
+    const steering = new ProjectSteering(standard(FILES.steering));
+    const research = new ProjectSteeringResearch(steering, standard(FILES.research));
+    const analysis = new ProjectSteeringAnalysis(research, standard(FILES.analysis));
+    const design = new ProjectSteeringDesign(analysis, standard(FILES.design));
     this.servers = [steering, research, analysis, design];
     const tree = new McpServerTree().build(ROOT, this.servers);
     this.#gateway = new McpGateway(tree);

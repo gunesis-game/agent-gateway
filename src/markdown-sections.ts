@@ -48,13 +48,18 @@ export class MarkdownSections {
   /** The whole Markdown with the text below the heading replaced, or with the heading added at the end. */
   write(title: string, body: string): string {
     const { start, end } = this.#range(title) ?? { start: this.#lines.length, end: this.#lines.length };
-    const parts = [
+    return this.#join([
       this.#trim(this.#lines.slice(0, start)),
       `${'#'.repeat(this.#level)} ${title}`,
       this.#trim(body.split(/\r\n?|\n/)),
       this.#trim(this.#lines.slice(end)),
-    ];
-    return parts.filter(Boolean).join(this.#newline.repeat(2)) + this.#newline;
+    ]);
+  }
+
+  /** The whole Markdown without the heading and the text below it. */
+  remove(title: string): string {
+    const { start, end } = this.#range(title) ?? { start: this.#lines.length, end: this.#lines.length };
+    return this.#join([this.#trim(this.#lines.slice(0, start)), this.#trim(this.#lines.slice(end))]);
   }
 
   #range(title: string): { start: number; end: number } | undefined {
@@ -63,6 +68,11 @@ export class MarkdownSections {
     if (!matches.length) return undefined;
     const start = matches[0].index;
     return { start, end: this.#headings.find(heading => heading.index > start)?.index ?? this.#lines.length };
+  }
+
+  #join(parts: string[]): string {
+    const text = parts.filter(Boolean).join(this.#newline.repeat(2));
+    return text && text + this.#newline;
   }
 
   #trim(lines: string[]): string {

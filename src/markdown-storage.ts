@@ -1,5 +1,5 @@
 import type { Context } from '../config/context.ts';
-import type { UserFiles } from '../config/user-files.ts';
+import type { GatewayMarkdown } from './gateway-markdown.ts';
 import { join } from 'node:path';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { ToolError } from './tool-error.ts';
@@ -14,25 +14,19 @@ const REASONS = new Map<unknown, string>([
 
 /** One Markdown file of a server in UserFiles, empty until it is first written. `read` caches it on local disk. */
 export class MarkdownStorage {
-  readonly #files: UserFiles;
+  readonly #files: GatewayMarkdown;
   readonly #name: string;
-  readonly #label: string;
   readonly #maxBytes: number;
   readonly #cache: string;
   #valid = false;
   #pending: Promise<void> = Promise.resolve();
 
-  /** `kind` tells apart a server's files, which have the same name in different UserFiles. */
-  constructor(server: string, kind: string, folder: string, files: UserFiles, maxBytes: number) {
-    const name = server + '.md';
-    if (name.length > 32 || !/^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/.test(name)) {
-      throw new Error('Invalid UserFiles name: ' + name);
-    }
+  constructor(name: string, folder: string, files: GatewayMarkdown, maxBytes: number) {
+    if (!/^[0-9a-f]{32}$/.test(name)) throw new Error('A file name must be a UUID without hyphens: ' + name);
     this.#files = files;
     this.#name = name;
-    this.#label = `${server} ${kind}`;
     this.#maxBytes = maxBytes;
-    this.#cache = join(folder, `${server}.${kind}.md`);
+    this.#cache = join(folder, name);
   }
 
   read(request: Context): Promise<string> {
@@ -59,7 +53,7 @@ export class MarkdownStorage {
     return this.#queue(request, enter => this.#remote(request, enter));
   }
 
-  /** Edits always start from UserFiles. */
+  /** Edits always start from UserFiles. A file left without text is removed. */
   update(request: Context, transform: (source: string) => string): Promise<void> {
     return this.#queue(request, async enter => {
       const source = await this.#remote(request, enter);
@@ -67,11 +61,12 @@ export class MarkdownStorage {
       const result = transform(source);
       if (!result.isWellFormed()) throw new ToolError('The text must be valid Unicode.');
       const size = Buffer.byteLength(result);
-      if (size > this.#maxBytes) throw new ToolError(`The ${this.#label} would be ${size} bytes; the most is ${this.#maxBytes}.`);
+      if (size > this.#maxBytes) throw new ToolError(`The text would be ${size} bytes; the most is ${this.#maxBytes}.`);
       enter('local cache invalidation');
       await this.clearCache();
-      enter('UserFiles.write');
-      await this.#files.write(request, this.#name, result);
+      if (result === source) return;
+      enter(result ? 'UserFiles.write' : 'UserFiles.remove');
+      await (result ? this.#files.write(request, this.#name, result) : this.#files.remove(request, this.#name));
     });
   }
 
@@ -104,6 +99,6 @@ export class MarkdownStorage {
     let detail = 'unknown error';
     if (REASONS.has(reason)) detail = String(reason);
     else if (typeof code === 'string' && /^E[A-Z_]{1,30}$/.test(code)) detail = code;
-    request.logger.warn.enqueue(new Error(`${this.#label} failed during ${step} (${detail})`));
+    request.logger.warn.enqueue(new Error(`${this.#name} failed during ${step} (${detail})`));
   }
 }

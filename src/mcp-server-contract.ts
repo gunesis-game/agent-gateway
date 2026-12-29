@@ -48,8 +48,8 @@ export abstract class McpServerContract implements McpServer {
   }
 
   get tools(): readonly LocalTool[] {
-    const { overview, readSection, curateOverview, curateSection } = this.#standard;
-    return [overview, readSection, curateOverview, curateSection, ...this.additionalTools];
+    const { overview, readSection, curateOverview, curateSection, removeSection } = this.#standard;
+    return [overview, readSection, curateOverview, curateSection, removeSection, ...this.additionalTools];
   }
 
   #fill(text: string): string {

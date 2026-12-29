@@ -45,7 +45,7 @@ export class CurateSectionTool extends MarkdownTool {
     const heading = this.title(titles.heading);
     const subheading = this.title(titles.subheading);
     if (new MarkdownSections(markdown, 3).hasHeadings) throw new ToolError('Use #### or deeper for headings in the text.');
-    await this.requireSection(request, heading);
+    await this.summary(request, heading);
     let created = false;
     let written = '';
     await this.#detail.update(request, source => {
@@ -71,8 +71,8 @@ export class CurateSectionTool extends MarkdownTool {
       if (version !== undefined) throw new ToolError(`"${subheading}" does not exist in this section. Omit version to add it.`);
     } else if (version === undefined) {
       throw new ToolError(`"${subheading}" already exists. Read it with read_section and supply its version to replace it.`);
-    } else if (version !== this.#version.of(current)) {
-      throw new ToolError(`"${subheading}" has changed since that version. Read it again with read_section before replacing it.`);
+    } else {
+      this.#version.require(subheading, version, current);
     }
   }
 }

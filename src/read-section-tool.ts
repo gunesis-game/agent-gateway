@@ -12,8 +12,9 @@ export class ReadSectionTool extends MarkdownTool {
   readonly tool: Tool = {
     name: 'read_section',
     title: 'Read section',
-    description: 'Returns the detail of one ## section of this server\'s overview as Markdown, which is empty when none '
-      + 'is recorded, and the version of each ### subheading in it. Supply the heading text without ##.',
+    description: 'Returns one ## section of this server\'s overview: its summary, its detail as Markdown, which is empty '
+      + 'when none is recorded, and the versions of the section and of each ### subheading in it. Supply the heading '
+      + 'text without ##.',
     inputSchema: {
       type: 'object',
       properties: { heading: { type: 'string', minLength: 1 } },
@@ -31,10 +32,10 @@ export class ReadSectionTool extends MarkdownTool {
 
   override async execute(args: JsonObject, _context: JsonObject, request: Context): Promise<JsonObject> {
     const heading = this.title(this.strings(args).heading);
-    await this.requireSection(request, heading);
+    const summary = await this.summary(request, heading);
     const markdown = new MarkdownSections(await this.#detail.latest(request), 2).read(heading) ?? '';
     const section = new MarkdownSections(markdown, 3);
     const subheadings = section.titles.map(subheading => ({ subheading, version: this.#version.of(section.read(subheading)!) }));
-    return { heading, markdown, subheadings };
+    return { heading, summary, markdown, version: this.#version.of(summary, markdown), subheadings };
   }
 }
