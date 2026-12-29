@@ -11,10 +11,10 @@ export class ProjectSteeringAnalysis extends McpServerContract {
     title: 'Gunesis Project Steering Analysis',
     version: '0.1.0',
     description: 'Project analysis in the context of {parent.title}. Choose it to interpret '
-      + 'findings, assess requirements, constraints, feasibility, alternatives, trade-offs and risks before design.',
+      + 'findings, assess requirements, constraints, feasibility, alternatives, trade-offs and risks.',
     instructions: 'Read overview in the context of the parent server, {parent.title}: {parent.description} '
       + 'Evaluate what that evidence means for Gunesis, distinguish conclusions from assumptions, identify '
-      + 'unresolved questions and establish the implications for design without making design decisions.',
+      + 'unresolved questions and state the implications as findings, not decisions.',
   };
 
   constructor(parent: ProjectSteeringResearch, overview: OverviewTool, curator: CuratorTool) {

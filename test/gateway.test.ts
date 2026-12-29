@@ -224,6 +224,18 @@ test('every server folder is wired into the app, with a non-empty overview and t
   }), /duplicate tool name/);
 });
 
+test('metadata text reveals nothing about the servers below it', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'gateway-below-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const server of wired(directory, userFiles())) {
+    // The last word of a server's name says what it adds to its parent, such as "analysis".
+    const topic = new RegExp(`\\b${server.info.name.split('-').at(-1)}\\b`, 'i');
+    for (let above = server.parent; above; above = above.parent) {
+      assert.doesNotMatch(`${JSON.stringify(above.info)} ${above.instructions ?? ''}`, topic);
+    }
+  }
+});
+
 test('metadata text refers to the parent only through placeholders filled from the injected parent', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'gateway-parent-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

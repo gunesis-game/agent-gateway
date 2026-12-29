@@ -11,7 +11,7 @@ export class ProjectSteeringResearch extends McpServerContract {
     title: 'Gunesis Project Steering Research',
     version: '0.1.0',
     description: 'Research, in the context of {parent.title}, of the tech stack that Gunesis builds its games with. '
-      + 'Choose it to establish facts about features, versions, tooling and interoperability before project analysis.',
+      + 'Choose it to establish facts about features, versions, tooling and interoperability.',
     instructions: 'Read overview in the context of the parent server, {parent.title}: {parent.description} '
       + 'Establish the available evidence. Identify the sources and versions of recorded findings where '
       + 'available, cite findings when relying on them, and distinguish verified facts from unverified claims. '
