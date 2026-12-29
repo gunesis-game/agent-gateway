@@ -471,25 +471,6 @@ test('remove_section removes one subheading or a whole section, and only the ver
   assert.deepEqual(await files.list(context), []);
 });
 
-test('a file under its name without an extension moves to its .md name, and is not lost when that fails', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'gateway-move-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const files = userFiles();
-  const { overview, read, summarize } = calls(wired(directory, files)[0], captureWarnings([]));
-  await files.write(context, 'b86346208c14428ea2a03a7ba4bdb12c', '## Godot\n\nThe engine.\n');
-  await files.write(context, '6b49efdaa6944bc6a9f949edc3af84d7', '## Godot\n\n### Notes\n\nOne\n');
-  const before = await files.list(context);
-  const { write } = files;
-  files.write = async () => { throw Object.assign(new Error('offline'), { reason: 'unavailable' }); };
-  await assert.rejects(summarize({ heading: 'C++', summary: 'The language.' }), /is unavailable/);
-  assert.deepEqual(await files.list(context), before);
-  files.write = write;
-  await summarize({ heading: 'C++', summary: 'The language.' });
-  assert.deepEqual(await overview(), { markdown: '## Godot\n\nThe engine.\n\n## C++\n\nThe language.\n' });
-  assert.equal((await read({ heading: 'Godot' })).markdown, '### Notes\n\nOne');
-  assert.deepEqual((await files.list(context)).toSorted(), FILES.steering.toSorted());
-});
-
 test('startup reports a failed UserFiles read once and restores the other nodes', async t => {
   const path = await mkdtemp(join(tmpdir(), 'gateway-restore-'));
   t.after(() => rm(path, { recursive: true, force: true }));
@@ -526,23 +507,22 @@ test('overview hits disk, curate_overview preserves remote changes and invalidat
     return read(ctx, key);
   };
   assert.equal(await root.overview.read(context), original);
-  // Its file does not exist, so this also looks for one under the old name.
   await other.overview.read(context);
   await files.write(context, name, original.replace(/Old\n$/, 'External change\n'));
   assert.equal(await root.overview.read(context), original);
-  assert.equal(reads, 3);
+  assert.equal(reads, 2);
   await calls(root).summarize({ heading: 'Direction', summary: 'New direction' });
   await assert.rejects(readFile(path), { code: 'ENOENT' });
   await other.overview.read(context);
-  assert.equal(reads, 4);
+  assert.equal(reads, 3);
   const updated = await root.overview.read(context);
   assert.match(updated, /External change/);
   assert.match(updated, /New direction/);
   assert.equal(await root.overview.read(context), updated);
-  assert.equal(reads, 5);
+  assert.equal(reads, 4);
   await rm(path);
   assert.equal(await root.overview.read(context), updated);
-  assert.equal(reads, 6);
+  assert.equal(reads, 5);
   // An edit that another instance already made still refreshes what this one shows.
   const changed = updated.replace('New direction', 'Changed elsewhere');
   await files.write(context, name, changed);
@@ -635,8 +615,7 @@ test('planned stop drains in-flight startup reads for every server', async t => 
   assert.equal(stopped, false);
   release.resolve();
   await Promise.all([response, stop]);
-  // Without files, each overview is looked for under its .md name and its old one.
-  assert.equal(reads, 8);
+  assert.equal(reads, 4);
   assert.deepEqual(await readdir(path), []);
 });
 

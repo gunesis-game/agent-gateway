@@ -16,7 +16,6 @@ const REASONS = new Map<unknown, string>([
 export class MarkdownStorage {
   readonly #files: GatewayMarkdown;
   readonly #name: string;
-  readonly #oldName: string;
   readonly #maxBytes: number;
   readonly #cache: string;
   #valid = false;
@@ -27,7 +26,6 @@ export class MarkdownStorage {
     this.#files = files;
     // A name has at most 32 characters, the extension included.
     this.#name = uuid.slice(0, 29) + '.md';
-    this.#oldName = uuid;
     this.#maxBytes = maxBytes;
     this.#cache = join(folder, this.#name);
   }
@@ -80,16 +78,7 @@ export class MarkdownStorage {
 
   async #remote(request: Context, enter: (step: string) => void): Promise<string> {
     enter('UserFiles.read');
-    const text = await this.#files.read(request, this.#name);
-    if (text !== undefined) return text;
-    // Until every file has its .md name: a file still under the name without an extension moves to the new one.
-    const old = await this.#files.read(request, this.#oldName);
-    if (old === undefined) return '';
-    enter('UserFiles.write');
-    await this.#files.write(request, this.#name, old);
-    enter('UserFiles.remove');
-    await this.#files.remove(request, this.#oldName);
-    return old;
+    return await this.#files.read(request, this.#name) ?? '';
   }
 
   /** Runs one operation at a time, and reports the step that failed. */
