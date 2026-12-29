@@ -47,7 +47,10 @@ const ROOT = {
   instructions: 'Tools are grouped by MCP server. Call discover with no arguments to list the servers below '
     + 'the gateway, each with a description of what it is for, and choose the one that fits the task. Call '
     + 'discover with parent set to a server\'s reference to list its own child servers, or with parent and '
-    + 'child set to list the child\'s tools. Call invoke with a tool\'s reference and its arguments.',
+    + 'child set to list the child\'s tools. Call invoke with a tool\'s reference and its arguments. Every server '
+    + 'has the same standard tools, and a tool\'s reference is its server\'s reference, a slash and the tool\'s name. '
+    + 'So list the tools of one server, then invoke the same tools on any other server without listing them again. '
+    + 'List another server\'s tools only when its instructions mention additional ones.',
   tools: [],
 };
 

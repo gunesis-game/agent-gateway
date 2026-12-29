@@ -119,7 +119,11 @@ export class McpGateway {
     const name = path.at(-1)!;
     const child = node.child(name);
     if (!child || path.length !== parent.length + 1 || parent.some((above, index) => path[index] !== above)) {
-      return this.#failure('child is not a child server of parent; discover again');
+      if (!this.#walk(path)) return this.#failure('child is not the reference of a server; discover again');
+      const above = path.slice(0, -1);
+      return this.#failure(above.length > 0
+        ? `child is not below that parent; its parent is ${this.#reference(above)}`
+        : 'child is directly below the gateway; omit parent');
     }
     const tools = child.server.tools.map(({ tool }) =>
       ({ ...tool, _meta: { ...tool._meta, [REFERENCE]: this.#reference([...path, tool.name]) } }));

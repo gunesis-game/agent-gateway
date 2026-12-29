@@ -142,8 +142,16 @@ test('tree discovery, invocation, enrichment and references', async () => {
   const ref02 = serverRef(below01, 'my-mcp-02');
   assert.deepEqual(servers(await call('discover', { parent: ref02 })), []);
   // A child must sit directly below the parent it is listed with.
-  assert.equal(await isError(call('discover', { child: ref02 })), true);
-  assert.equal(await isError(call('discover', { parent: ref02, child: ref01 })), true);
+  const refusal = async (args: JsonObject) => {
+    const { isError, content } = (await call('discover', args)).result as { isError: boolean; content: { text: string }[] };
+    assert.equal(isError, true);
+    return content[0].text;
+  };
+  // The refusal says which parent to pass, unless the child is no server at all.
+  assert.equal(await refusal({ child: ref02 }), 'child is not below that parent; its parent is my-mcp-01');
+  assert.equal(await refusal({ parent: ref02, child: ref02 }), 'child is not below that parent; its parent is my-mcp-01');
+  assert.equal(await refusal({ parent: ref02, child: ref01 }), 'child is directly below the gateway; omit parent');
+  assert.equal(await refusal({ parent: ref01, child: 'my-mcp-01/unknown' }), 'child is not the reference of a server; discover again');
 
   const level = tools(await call('discover', { parent: ref01, child: ref02 }));
   assert.deepEqual(level.map(tool => tool.name), ['get_invoice']);
@@ -662,7 +670,8 @@ test('the app answers MCP messages on its hub channel, and only the hierarchy pa
     assert.equal((await invoke(tools[0], { unexpected: true })).isError, true);
     return tools;
   };
-  const [overview, readSection, curateOverview, curateSection, removeSection] = await toolsOf({ child: steering });
+  const steeringTools = await toolsOf({ child: steering });
+  const [overview, readSection, curateOverview, curateSection, removeSection] = steeringTools;
   const missing = await invoke(readSection, { heading: 'Direction' });
   assert.equal(missing.isError, true);
   assert.equal(missing.content[0].text, 'The overview has no section "Direction". It has no sections yet.');
@@ -694,7 +703,11 @@ test('the app answers MCP messages on its hub channel, and only the hierarchy pa
   assert(!JSON.stringify(analyses).includes(designServer.info.name));
   const analysisRef = analyses[0]._meta[REF];
   assert.equal((await call('discover', { parent: steering, child: analysisRef })).isError, true);
-  await toolsOf({ parent: researchRef, child: analysisRef });
+  const analysisTools = await toolsOf({ parent: researchRef, child: analysisRef });
+  // As the gateway's instructions say, only the references of a server's standard tools differ from another's.
+  const standard = (tools: Tool[], server: string) =>
+    tools.map(tool => ({ ...tool, _meta: { ...tool._meta, [REF]: `${server}/${tool.name}` } }));
+  assert.deepEqual(standard(steeringTools, analysisRef), analysisTools);
 
   // Design is in the context of analysis, not a direct child of research.
   const designs = (await call('discover', { parent: analysisRef })).structuredContent.servers;

@@ -11,10 +11,10 @@ The app's own address, `/`, serves people a read-only page of the server hierarc
 Its `tools/list` always returns two tools:
 
 - `discover(parent?)` lists the child MCP servers of `parent`, or of the gateway when `parent` is omitted. Each entry carries the server's MCP `serverInfo` (`name`, `title`, `version`, `description`) and optional `instructions`, so an agent can choose a server from the conversation.
-- `discover(parent?, child)` lists the tools of `child`, which must be a child server of `parent`, as a standard MCP `ListToolsResult`.
+- `discover(parent?, child)` lists the tools of `child`, which must be a child server of `parent`, as a standard MCP `ListToolsResult`. A wrong or missing `parent` is refused with the one to pass.
 - `invoke(reference, arguments)` invokes a discovered tool.
 
-Results are in the outer `CallToolResult.structuredContent`, also serialized in text content for clients that do not render structured content. The only application-specific metadata is `_meta["gunesis-game/agent-gateway/reference"]` on each listed server and tool. Embedded tool definitions are data, not new registered client tools. The gateway's `server/discover` result carries its own `instructions` explaining this flow.
+Results are in the outer `CallToolResult.structuredContent`, also serialized in text content for clients that do not render structured content. The only application-specific metadata is `_meta["gunesis-game/agent-gateway/reference"]` on each listed server and tool. Embedded tool definitions are data, not new registered client tools. The gateway's `server/discover` result carries its own `instructions` explaining this flow, and that the standard tools are the same on every server, so an agent lists them once.
 
 A reference names a place in the tree by its path: a server, such as `gunesis-project-steering`, or a tool on it, such as `gunesis-project-steering/overview`. It is an identifier, not a credential: every authenticated user can use every tool, so it is not signed and does not expire. One that is not in the tree is refused.
 
