@@ -45,5 +45,3 @@ export type McpServer = {
   /** Adds context that this server's descendants receive. */
   enrich?(context: JsonObject): JsonObject;
 };
-/** A server in the tree, by its path of names, and optionally a tool on it. */
-export type Route = { path: string[]; tool?: string };

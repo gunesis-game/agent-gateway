@@ -16,7 +16,7 @@ Its `tools/list` always returns two tools:
 
 Results are in the outer `CallToolResult.structuredContent`, also serialized in text content for clients that do not render structured content. The only application-specific metadata is `_meta["gunesis-game/agent-gateway/reference"]` on each listed server and tool. Embedded tool definitions are data, not new registered client tools. The gateway's `server/discover` result carries its own `instructions` explaining this flow.
 
-A reference names a place in the tree: a server, or a tool on it. It is signed by the gateway, bound to the authenticated user and expires after 15 minutes. It is an invocation identifier, not a secret credential. The signing key is kept in the contract-provided Folder, so a replacement instance accepts references issued earlier.
+A reference names a place in the tree by its path: a server, such as `gunesis-project-steering`, or a tool on it, such as `gunesis-project-steering/overview`. It is an identifier, not a credential: every authenticated user can use every tool, so it is not signed and does not expire. One that is not in the tree is refused.
 
 ## MCP servers
 

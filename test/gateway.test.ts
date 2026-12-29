@@ -4,12 +4,10 @@ import type { Context } from '../config/context.ts';
 import type { UserFiles } from '../config/user-files.ts';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { randomBytes } from 'node:crypto';
 import { readdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serve } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
-import { CapabilityReference } from '../src/capability-reference.ts';
 import { HierarchyPage } from '../src/hierarchy-page.ts';
 import { JsonMessage } from '../src/json-message.ts';
 import { MarkdownSections } from '../src/markdown-sections.ts';
@@ -18,7 +16,6 @@ import { McpNode } from '../src/mcp-node.ts';
 import { McpServerContract } from '../src/mcp-server-contract.ts';
 import { McpServerTree } from '../src/mcp-server-tree.ts';
 import { ProjectSteeringAnalysis } from '../src/mcp-servers/project-steering-analysis/server.ts';
-import { ReferenceKey } from '../src/reference-key.ts';
 import type { JsonObject, McpServer, RpcResponse, Tool } from '../src/mcp-types.ts';
 import type { StandardTools } from '../src/standard-tools.ts';
 
@@ -61,7 +58,7 @@ const META = {
   'io.modelcontextprotocol/clientCapabilities': {},
 };
 
-test('tree discovery, invocation, enrichment and authorization', async () => {
+test('tree discovery, invocation, enrichment and references', async () => {
   let seenContext: JsonObject | undefined;
   const info = (name: string, description: string) => ({ name, version: '1.0.0', description });
   const mcp02 = new McpNode({
@@ -89,17 +86,16 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
     enrich: () => ({ tenant: 'server-added-tenant' }),
   }, [mcp02]);
   const root = new McpNode({ info: info('agent-gateway', 'Root'), instructions: 'Start with discover.', tools: [] }, [mcp01]);
-  const key = randomBytes(32);
-  const gateway = new McpGateway(root, new CapabilityReference(async () => key));
+  const gateway = new McpGateway(root);
 
   let index = 0;
-  async function request(method: string, params: JsonObject = {}, user = 'alice'): Promise<RpcResponse> {
+  async function request(method: string, params: JsonObject = {}): Promise<RpcResponse> {
     const parsed = gateway.parse({ jsonrpc: '2.0', id: ++index, method, params: { _meta: META, ...params } });
     assert('request' in parsed);
-    return gateway.handle(parsed.request, { identity: { user } } as Context);
+    return gateway.handle(parsed.request, context);
   }
-  const call = (name: string, args: JsonObject = {}, user = 'alice') =>
-    request('tools/call', { name, arguments: args }, user);
+  const call = (name: string, args: JsonObject = {}) =>
+    request('tools/call', { name, arguments: args });
   const tools = (result: RpcResponse) => (result.result!.structuredContent as JsonObject).tools as Tool[];
   const ref = (list: Tool[], name: string) => list.find(tool => tool.name === name)!._meta![REF] as string;
   type Listed = { serverInfo: JsonObject; instructions?: string; _meta: JsonObject };
@@ -112,7 +108,11 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
   assert.equal(discovery.result!.instructions, `Start with discover.\n\n${IMPACT_GUIDANCE}`);
   assert.equal((discovery.result!._meta as JsonObject)['io.modelcontextprotocol/serverInfo'], root.server.info);
   assert.deepEqual(((await request('tools/list')).result!.tools as Tool[]).map(tool => tool.name), ['discover', 'invoke']);
-  assert.equal(await isError(call('discover', { parent: 'forged' })), true);
+  for (const parent of ['unknown', '', '/', 'my-mcp-01/', 'my-mcp-01/unknown', 'constructor', 1, null]) {
+    assert.equal(await isError(call('discover', { parent })), true);
+    assert.equal(await isError(call('discover', { child: parent })), true);
+    assert.equal(await isError(call('invoke', { reference: parent, arguments: {} })), true);
+  }
 
   // discover(): the servers below the gateway, described by their MCP serverInfo.
   const top = servers(await call('discover'));
@@ -123,7 +123,7 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
   assert(!JSON.stringify(top).includes(mcp02.server.info.description));
   assert(!JSON.stringify(top).includes('get_invoice'));
   const ref01 = serverRef(top, 'my-mcp-01');
-  assert.equal(await isError(call('discover', { parent: ref01 }, 'bob')), true);
+  assert.equal(ref01, 'my-mcp-01');
   assert.equal(await isError(call('invoke', { reference: ref01, arguments: {} })), true);
 
   // discover(child): a top-level server's tools. discover(parent): its child servers.
@@ -140,6 +140,7 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
   const level = tools(await call('discover', { parent: ref01, child: ref02 }));
   assert.deepEqual(level.map(tool => tool.name), ['get_invoice']);
   const leaf = ref(level, 'get_invoice');
+  assert.equal(leaf, 'my-mcp-01/my-mcp-02/get_invoice');
   assert.equal(await isError(call('discover', { parent: leaf })), true);
   assert.equal(await isError(call('discover', { reference: ref01 })), true);
 
@@ -149,7 +150,6 @@ test('tree discovery, invocation, enrichment and authorization', async () => {
   // MCP 01 enriches what its descendants receive; the caller never sees it.
   assert.deepEqual(seenContext, { tenant: 'server-added-tenant' });
   assert(!JSON.stringify(executed).includes('server-added-tenant'));
-  assert.equal(await isError(call('invoke', { reference: leaf, arguments: { invoice_id: 'INV-1' } }, 'bob')), true);
 
   const failed = await call('invoke', { reference: leaf, arguments: { invoice_id: 'broken' } });
   assert.equal(failed.result!.isError, true);
@@ -561,25 +561,6 @@ test('the hierarchy page nests children, shows published metadata and escapes it
   assert.match(html, /<h2>root<\/h2>[^]*<ul><li>[^]*<h2>branch<\/h2>[^]*<ul><li>[^]*<h2>leaf<\/h2>[^]*<\/li><\/ul><\/li><\/ul>/);
   // The published instructions include the guidance that the gateway adds for servers with children.
   assert.equal(html.split('assess the potential downstream impact.').length - 1, 2);
-});
-
-test('references reject tampering, wrong identity, and expiry', async () => {
-  const key = randomBytes(32);
-  let now = 100;
-  const codec = new CapabilityReference(async () => key, () => now);
-  const ref = await codec.issue('alice', { path: ['a'], tool: 't' });
-  assert.deepEqual(await codec.resolve('alice', ref), { path: ['a'], tool: 't' });
-  assert.equal(await codec.resolve('bob', ref), undefined);
-  assert.equal(await codec.resolve('alice', ref.replace(/^./, ref[0] === 'A' ? 'B' : 'A')), undefined);
-  now += 15 * 60_000;
-  assert.equal(await codec.resolve('alice', ref), undefined);
-});
-
-test('the signing key survives instance replacement', async t => {
-  const folder = await mkdtemp(join(tmpdir(), 'gateway-key-'));
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  const first = await new ReferenceKey(folder).get();
-  assert.deepEqual(await new ReferenceKey(folder).get(), first);
 });
 
 test('the app answers MCP messages on its hub channel, and only the hierarchy page at its address', async t => {

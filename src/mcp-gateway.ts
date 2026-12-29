@@ -1,6 +1,5 @@
 import type { Context } from '../config/context.ts';
 import { ToolError } from './tool-error.ts';
-import type { CapabilityReference } from './capability-reference.ts';
 import type { McpNode } from './mcp-node.ts';
 import type { JsonObject, McpRequest, RequestId, RpcResponse, Tool } from './mcp-types.ts';
 
@@ -14,20 +13,13 @@ type Parsed = { request: McpRequest } | { response: RpcResponse };
 
 export class McpGateway {
   readonly #root: McpNode;
-  readonly #references: CapabilityReference;
   /** The tools of the gateway itself. */
   readonly tools: readonly Tool[];
 
-  constructor(root: McpNode, references: CapabilityReference) {
+  constructor(root: McpNode) {
     this.#root = root;
-    this.#references = references;
-    this.tools = this.#gatewayTools(references.maxLength);
-  }
-
-  /** The gateway's own tools, with reference arguments bounded by what references accept. */
-  #gatewayTools(maxLength: number): Tool[] {
-    const reference = { type: 'string', maxLength };
-    return [{
+    const reference = { type: 'string' };
+    this.tools = [{
       name: 'discover',
       description: 'Without child: lists the child MCP servers of parent, each with its MCP serverInfo (name, title, description) and instructions; omit parent for the servers below the gateway. With child: lists that child server\'s tools as a standard MCP ListToolsResult. References are the _meta["gunesis-game/agent-gateway/reference"] of earlier results.',
       inputSchema: {
@@ -76,7 +68,6 @@ export class McpGateway {
 
   async handle(request: McpRequest, context: Context): Promise<RpcResponse> {
     const { id, params } = request;
-    const { user } = context.identity;
     const { info } = this.#root.server;
     const { instructions } = this.#root;
     // The spec asks servers to identify themselves on every response.
@@ -100,7 +91,7 @@ export class McpGateway {
         if (!args) return this.error(id, -32602, 'Tool arguments must be an object');
         if (params.name !== 'discover' && params.name !== 'invoke') return this.error(id, -32602, 'Unknown tool');
         try {
-          return result(params.name === 'discover' ? await this.#discover(user, args) : await this.#invoke(context, args));
+          return result(params.name === 'discover' ? this.#discover(args) : await this.#invoke(context, args));
         } catch (error) {
           if (error instanceof ToolError) return result(this.#failure(error.message));
           return result(this.#failure('Capability unavailable or request could not be completed'));
@@ -111,46 +102,38 @@ export class McpGateway {
     }
   }
 
-  async #discover(user: string, args: JsonObject): Promise<JsonObject> {
+  #discover(args: JsonObject): JsonObject {
     if (Object.keys(args).some(key => key !== 'parent' && key !== 'child')) return this.#failure('Invalid discovery arguments');
-    const parent = args.parent === undefined ? [] : await this.#serverPath(user, args.parent);
-    if (typeof parent === 'string') return this.#failure(parent);
+    const parent = args.parent === undefined ? [] : this.#path(args.parent);
+    const node = this.#walk(parent)?.node;
+    if (!node) return this.#failure('parent is not the reference of a server; discover again');
     if (args.child === undefined) {
-      const node = this.#walk(parent)?.node;
-      if (!node) return this.#failure('Server no longer exists; discover again');
-      const servers: JsonObject[] = [];
-      for (const child of node.children) {
-        const { info } = child.server;
-        const { instructions } = child;
-        servers.push({
-          serverInfo: info,
-          ...(instructions !== undefined ? { instructions } : {}),
-          _meta: { [REFERENCE]: await this.#references.issue(user, { path: [...parent, info.name] }) },
-        });
-      }
+      const servers = node.children.map(({ server: { info }, instructions }) => ({
+        serverInfo: info,
+        ...(instructions !== undefined ? { instructions } : {}),
+        _meta: { [REFERENCE]: this.#reference([...parent, info.name]) },
+      }));
       return this.#success({ servers });
     }
-    const child = await this.#serverPath(user, args.child);
-    if (typeof child === 'string') return this.#failure(child);
-    if (child.length !== parent.length + 1 || parent.some((name, index) => child[index] !== name)) {
-      return this.#failure('child is not a child server of parent');
+    const path = this.#path(args.child);
+    const name = path.at(-1)!;
+    const child = node.child(name);
+    if (!child || path.length !== parent.length + 1 || parent.some((above, index) => path[index] !== above)) {
+      return this.#failure('child is not a child server of parent; discover again');
     }
-    const node = this.#walk(child)?.node;
-    if (!node) return this.#failure('Server no longer exists; discover again');
-    const tools: Tool[] = [];
-    for (const local of node.server.tools) {
-      const reference = await this.#references.issue(user, { path: child, tool: local.tool.name });
-      tools.push({ ...local.tool, _meta: { ...local.tool._meta, [REFERENCE]: reference } });
-    }
+    const tools = child.server.tools.map(({ tool }) =>
+      ({ ...tool, _meta: { ...tool._meta, [REFERENCE]: this.#reference([...path, tool.name]) } }));
     return this.#success(this.#list(tools));
   }
 
-  /** The path of a server reference, or why the reference is refused. */
-  async #serverPath(user: string, reference: unknown): Promise<string[] | string> {
-    const route = await this.#references.resolve(user, reference);
-    if (!route) return 'Invalid or expired reference; discover again';
-    if (route.tool !== undefined) return 'This reference is for a tool; pass it to invoke';
-    return route.path;
+  /** A server or tool is referred to by its path of names, none of which can contain the separator. */
+  #reference(path: readonly string[]): string {
+    return path.join('/');
+  }
+
+  /** Anything but text gives an empty name, which nothing in the tree has. */
+  #path(reference: unknown): string[] {
+    return (typeof reference === 'string' ? reference : '').split('/');
   }
 
   async #invoke(context: Context, args: JsonObject): Promise<JsonObject> {
@@ -159,12 +142,11 @@ export class McpGateway {
     }
     const toolArgs = this.#object(args.arguments);
     if (!toolArgs) return this.#failure('Tool arguments must be an object');
-    const route = await this.#references.resolve(context.identity.user, args.reference);
-    if (!route) return this.#failure('Invalid or expired reference; discover again');
-    if (route.tool === undefined) return this.#failure('This reference is for a server; pass it to discover');
-    const target = this.#walk(route.path);
-    const local = target?.node.tool(route.tool);
-    if (!target || !local) return this.#failure('Tool no longer exists; discover again');
+    const path = this.#path(args.reference);
+    const name = path.pop()!;
+    const target = this.#walk(path);
+    const local = target?.node.tool(name);
+    if (!target || !local) return this.#failure('reference is not the reference of a tool; discover again');
     const value = await local.execute(toolArgs, target.context, context);
     return this.#success(target.node.result(local.tool, value));
   }

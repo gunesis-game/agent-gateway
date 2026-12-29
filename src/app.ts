@@ -5,7 +5,6 @@ import type { GatewayData } from './gateway-data.ts';
 import type { GatewayDetails } from './gateway-details.ts';
 import type { GatewayMarkdown } from './gateway-markdown.ts';
 import type { GatewayMessages } from './gateway-messages.ts';
-import { CapabilityReference } from './capability-reference.ts';
 import { CurateOverviewTool } from './curate-overview-tool.ts';
 import { CurateSectionTool } from './curate-section-tool.ts';
 import { HierarchyPage } from './hierarchy-page.ts';
@@ -16,7 +15,6 @@ import type { McpServerContract } from './mcp-server-contract.ts';
 import { McpServerTree } from './mcp-server-tree.ts';
 import { OverviewTool } from './overview-tool.ts';
 import { ReadSectionTool } from './read-section-tool.ts';
-import { ReferenceKey } from './reference-key.ts';
 import { SectionVersion } from './section-version.ts';
 import type { StandardTools } from './standard-tools.ts';
 import { ProjectSteering } from './mcp-servers/project-steering/server.ts';
@@ -75,9 +73,8 @@ export class App implements HubChannel<'agent-gateway'> {
     const analysis = new ProjectSteeringAnalysis(research, standard('project-steering-analysis'));
     const design = new ProjectSteeringDesign(analysis, standard('project-steering-design'));
     this.servers = [steering, research, analysis, design];
-    const key = new ReferenceKey(data.path);
     const tree = new McpServerTree().build(ROOT, this.servers);
-    this.#gateway = new McpGateway(tree, new CapabilityReference(() => key.get()));
+    this.#gateway = new McpGateway(tree);
     this.#page = new HierarchyPage(tree, this.#gateway.tools);
   }
 
