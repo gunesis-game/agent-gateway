@@ -16,17 +16,20 @@ const REASONS = new Map<unknown, string>([
 export class MarkdownStorage {
   readonly #files: GatewayMarkdown;
   readonly #name: string;
+  readonly #oldName: string;
   readonly #maxBytes: number;
   readonly #cache: string;
   #valid = false;
   #pending: Promise<void> = Promise.resolve();
 
-  constructor(name: string, folder: string, files: GatewayMarkdown, maxBytes: number) {
-    if (!/^[0-9a-f]{32}$/.test(name)) throw new Error('A file name must be a UUID without hyphens: ' + name);
+  constructor(uuid: string, folder: string, files: GatewayMarkdown, maxBytes: number) {
+    if (!/^[0-9a-f]{32}$/.test(uuid)) throw new Error('A file is identified by a UUID without hyphens: ' + uuid);
     this.#files = files;
-    this.#name = name;
+    // A name has at most 32 characters, the extension included.
+    this.#name = uuid.slice(0, 29) + '.md';
+    this.#oldName = uuid;
     this.#maxBytes = maxBytes;
-    this.#cache = join(folder, name);
+    this.#cache = join(folder, this.#name);
   }
 
   read(request: Context): Promise<string> {
@@ -77,7 +80,16 @@ export class MarkdownStorage {
 
   async #remote(request: Context, enter: (step: string) => void): Promise<string> {
     enter('UserFiles.read');
-    return await this.#files.read(request, this.#name) ?? '';
+    const text = await this.#files.read(request, this.#name);
+    if (text !== undefined) return text;
+    // Until every file has its .md name: a file still under the name without an extension moves to the new one.
+    const old = await this.#files.read(request, this.#oldName);
+    if (old === undefined) return '';
+    enter('UserFiles.write');
+    await this.#files.write(request, this.#name, old);
+    enter('UserFiles.remove');
+    await this.#files.remove(request, this.#oldName);
+    return old;
   }
 
   /** Runs one operation at a time, and reports the step that failed. */

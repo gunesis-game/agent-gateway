@@ -27,7 +27,7 @@ const MAX_OVERVIEW = 40 * 1024;
 const MAX_DETAIL = 10_000_000;
 
 /**
- * The names of each server's files in UserFiles: UUIDs without hyphens, which fit the 32 characters a name may have.
+ * The UUIDs, without hyphens, that MarkdownStorage names each server's .md files in UserFiles after.
  * They are permanent. A server keeps its files when it is renamed, and loses them when its UUID here changes.
  */
 const FILES = {
