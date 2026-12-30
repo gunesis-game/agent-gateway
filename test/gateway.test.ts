@@ -37,13 +37,16 @@ function wired(path: string, files = userFiles()) {
   return new App({ path }, { async consume() { return undefined; } }, files).servers;
 }
 
-/** The permanent names of each server's overview and detail. */
+/** The overview and detail of each server. */
 const FILES = {
-  steering: ['b86346208c14428ea2a03a7ba4bdb.md', '6b49efdaa6944bc6a9f949edc3af8.md'],
-  research: ['c22aed1c88cc4505a2db21f8fa982.md', '968654c457f84f049fa0481a801bf.md'],
-  analysis: ['d8311b617aaf4dd5a6ce7118260ca.md', 'dcffb78d6db8489cbdc5d35ca7822.md'],
-  design: ['d7c1fffcb89647fcaecd04cfa3e23.md', '80c45526d74749b6ae72e129fe733.md'],
+  steering: ['project-steering/overview.md', 'project-steering/detail.md'],
+  research: ['project-steering-research/overview.md', 'project-steering-research/detail.md'],
+  analysis: ['project-steering-analysis/overview.md', 'project-steering-analysis/detail.md'],
+  design: ['project-steering-design/overview.md', 'project-steering-design/detail.md'],
 };
+
+/** The name of a file's copy in the local cache. */
+const cached = (path: string) => path.replaceAll('/', '-');
 
 const TOOLS = ['overview', 'read_section', 'curate_overview', 'curate_section', 'remove_section'];
 const TOOL_GUIDANCE = 'Every server has the same standard tools: overview, read_section, curate_overview, curate_section, remove_section. '
@@ -487,7 +490,7 @@ test('startup reports a failed UserFiles read once and restores the other nodes'
   const state = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: { _meta: META } });
   const app = new App({ path }, { async consume() { return state; } }, files);
   assert.equal((await app.handle(request)).status, 200);
-  assert.deepEqual((await readdir(path)).toSorted(), [FILES.research, FILES.analysis, FILES.design].map(([overview]) => overview).toSorted());
+  assert.deepEqual((await readdir(path)).toSorted(), [FILES.research, FILES.analysis, FILES.design].map(([overview]) => cached(overview)).toSorted());
   assert.deepEqual(warnings, [`${FILES.steering[0]} failed during UserFiles.read (not-allowed)`]);
 });
 
@@ -499,7 +502,7 @@ test('overview hits disk, curate_overview preserves remote changes and invalidat
   const root = servers.find(s => s.info.name === 'gunesis-project-steering')!;
   const other = servers.find(s => s !== root)!;
   const [name] = FILES.steering;
-  const path = join(folder, name);
+  const path = join(folder, cached(name));
   const original = '## Direction\n\nOld\n\n## Purpose\n\nOld\n';
   await files.write(context, name, original);
   const read = files.read;
@@ -541,7 +544,7 @@ test('failed writes leave no cached edits, and a restart ignores leftover caches
   const create = (path: string) => wired(path, files).find(s => s.info.name === 'gunesis-project-steering')!;
   const { overview, summarize } = calls(create(folder), context);
   const [name] = FILES.steering;
-  const cache = join(folder, name);
+  const cache = join(folder, cached(name));
   await overview();
   assert.equal(await readFile(cache, 'utf8'), '');
   const write = files.write;

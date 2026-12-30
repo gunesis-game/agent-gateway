@@ -15,19 +15,17 @@ const REASONS = new Map<unknown, string>([
 /** One Markdown file of a server in UserFiles, empty until it is first written. `read` caches it on local disk. */
 export class MarkdownStorage {
   readonly #files: GatewayMarkdown;
-  readonly #name: string;
+  readonly #path: string;
   readonly #maxBytes: number;
   readonly #cache: string;
   #valid = false;
   #pending: Promise<void> = Promise.resolve();
 
-  constructor(uuid: string, folder: string, files: GatewayMarkdown, maxBytes: number) {
-    if (!/^[0-9a-f]{32}$/.test(uuid)) throw new Error('A file is identified by a UUID without hyphens: ' + uuid);
+  constructor(path: string, folder: string, files: GatewayMarkdown, maxBytes: number) {
     this.#files = files;
-    // A name has at most 32 characters, the extension included.
-    this.#name = uuid.slice(0, 29) + '.md';
+    this.#path = path;
     this.#maxBytes = maxBytes;
-    this.#cache = join(folder, this.#name);
+    this.#cache = join(folder, path.replaceAll('/', '-'));
   }
 
   read(request: Context): Promise<string> {
@@ -67,7 +65,7 @@ export class MarkdownStorage {
       await this.clearCache();
       if (result === source) return;
       enter(result ? 'UserFiles.write' : 'UserFiles.remove');
-      await (result ? this.#files.write(request, this.#name, result) : this.#files.remove(request, this.#name));
+      await (result ? this.#files.write(request, this.#path, result) : this.#files.remove(request, this.#path));
     });
   }
 
@@ -78,7 +76,7 @@ export class MarkdownStorage {
 
   async #remote(request: Context, enter: (step: string) => void): Promise<string> {
     enter('UserFiles.read');
-    return await this.#files.read(request, this.#name) ?? '';
+    return await this.#files.read(request, this.#path) ?? '';
   }
 
   /** Runs one operation at a time, and reports the step that failed. */
@@ -100,6 +98,6 @@ export class MarkdownStorage {
     let detail = 'unknown error';
     if (REASONS.has(reason)) detail = String(reason);
     else if (typeof code === 'string' && /^E[A-Z_]{1,30}$/.test(code)) detail = code;
-    request.logger.warn.enqueue(new Error(`${this.#name} failed during ${step} (${detail})`));
+    request.logger.warn.enqueue(new Error(`${this.#path} failed during ${step} (${detail})`));
   }
 }

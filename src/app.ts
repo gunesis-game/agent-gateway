@@ -26,17 +26,6 @@ import { ProjectSteeringResearch } from './mcp-servers/project-steering-research
 const MAX_OVERVIEW = 40 * 1024;
 const MAX_DETAIL = 10_000_000;
 
-/**
- * The UUIDs, without hyphens, that MarkdownStorage names each server's .md files in UserFiles after.
- * They are permanent. A server keeps its files when it is renamed, and loses them when its UUID here changes.
- */
-const FILES = {
-  steering: { overview: 'b86346208c14428ea2a03a7ba4bdb12c', detail: '6b49efdaa6944bc6a9f949edc3af84d7' },
-  research: { overview: 'c22aed1c88cc4505a2db21f8fa982dd3', detail: '968654c457f84f049fa0481a801bfca7' },
-  analysis: { overview: 'd8311b617aaf4dd5a6ce7118260caa5d', detail: 'dcffb78d6db8489cbdc5d35ca7822790' },
-  design: { overview: 'd7c1fffcb89647fcaecd04cfa3e23381', detail: '80c45526d74749b6ae72e129fe733c47' },
-};
-
 const ROOT = {
   info: {
     name: 'agent-gateway',
@@ -50,8 +39,6 @@ const ROOT = {
     + 'child set to list the child\'s tools. Call invoke with a tool\'s reference and its arguments.',
   tools: [],
 };
-
-type ServerFiles = { overview: string; detail: string };
 
 /**
  * MCP over the 'agent-gateway' hub channel: each message is one JSON-RPC request, and the answer its response.
@@ -70,10 +57,10 @@ export class App implements HubChannel<'agent-gateway'> {
   constructor(data: GatewayData, messages: GatewayMessages, markdown: GatewayMarkdown) {
     this.#messages = messages;
     const version = new SectionVersion();
-    // A server's tools share its two files.
-    const standard = (files: ServerFiles): StandardTools => {
-      const overview = new MarkdownStorage(files.overview, data.path, markdown, MAX_OVERVIEW);
-      const detail = new MarkdownStorage(files.detail, data.path, markdown, MAX_DETAIL);
+    // A server's tools share its two files, in a folder that must keep its name: under another one, the server starts empty.
+    const standard = (folder: string): StandardTools => {
+      const overview = new MarkdownStorage(`${folder}/overview.md`, data.path, markdown, MAX_OVERVIEW);
+      const detail = new MarkdownStorage(`${folder}/detail.md`, data.path, markdown, MAX_DETAIL);
       return {
         overview: new OverviewTool(overview),
         readSection: new ReadSectionTool(overview, detail, version),
@@ -82,10 +69,10 @@ export class App implements HubChannel<'agent-gateway'> {
         removeSection: new RemoveSectionTool(overview, detail, version),
       };
     };
-    const steering = new ProjectSteering(standard(FILES.steering));
-    const research = new ProjectSteeringResearch(steering, standard(FILES.research));
-    const analysis = new ProjectSteeringAnalysis(research, standard(FILES.analysis));
-    const design = new ProjectSteeringDesign(analysis, standard(FILES.design));
+    const steering = new ProjectSteering(standard('project-steering'));
+    const research = new ProjectSteeringResearch(steering, standard('project-steering-research'));
+    const analysis = new ProjectSteeringAnalysis(research, standard('project-steering-analysis'));
+    const design = new ProjectSteeringDesign(analysis, standard('project-steering-design'));
     this.servers = [steering, research, analysis, design];
     const tree = new McpServerTree().build(ROOT, this.servers);
     this.#gateway = new McpGateway(tree);
