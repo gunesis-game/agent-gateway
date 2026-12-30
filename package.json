@@ -1,6 +1,6 @@
 {
   "name": "@gunesis-game/agent-gateway",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "description": "Hierarchical MCP gateway",
   "scripts": {
     "test": "node --test test/*.test.ts"
