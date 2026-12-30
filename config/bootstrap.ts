@@ -6,13 +6,13 @@ import type { StopContext } from './stop-context.ts';
  * The entry point of an app. The app's class implements exactly one interface: this one, or `GroupChannel` or
  * `HubChannel`, which extend it and also put the app on a channel. The root provides the rest.
  * The root creates the app, and gives its constructor what it asks for: every interface of the app that extends
- * `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `FileShare` or `ChildProcesses`, each exactly once, and
+ * `StateProducer`, `StateConsumer`, `Folder`, `UserFiles`, `SharedUserFiles` or `ChildProcesses`, each exactly once, and
  * `Mount` if it wants that. The order is free, and it can take nothing else.
  *
  * One instance handles many requests, also at the same time, so keep nothing in fields that belongs to one request.
  * The root can replace an instance at any moment, and may create any number of them, also at the same time. Any of
- * them may get a request, and they do not share their fields. Only what is in a `Folder` or in `UserFiles` is
- * kept. The one exception is an app that takes a `Folder`: at most one instance of it uses the same folder at a time.
+ * them may get a request, and they do not share their fields. Only what is in a `Folder`, `UserFiles` or
+ * `SharedUserFiles` is kept. The one exception is an app that takes a `Folder`: at most one instance of it uses the same folder at a time.
  * An instance that still has work to finish when it is stopped, such as writes that no request waits for, can
  * implement `beforeStop`.
  */

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { readdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { serve } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
+import { startTestRoot } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
 import { HierarchyPage } from '../src/hierarchy-page.ts';
 import { JsonMessage } from '../src/json-message.ts';
 import { MarkdownSections } from '../src/markdown-sections.ts';
@@ -25,7 +25,9 @@ function userFiles(): UserFiles {
   return {
     async read(_, name) { return contents.get(name); },
     async write(_, name, text) { contents.set(name, text); },
-    async list() { return [...contents.keys()]; },
+    async fetch() { throw new Error('The gateway only keeps text.'); },
+    async save() { throw new Error('The gateway only keeps text.'); },
+    async list() { return [...contents].map(([path, text]) => ({ path, size: Buffer.byteLength(text) })); },
     async remove(_, name) { contents.delete(name); },
   };
 }
@@ -234,7 +236,7 @@ test('every server folder is wired into the app, with the standard tools over it
     await write({ heading: 'Topic', subheading: 'Part', markdown: server.info.name });
   }
   // No two files share a name, and no name has changed, which would disconnect a server from what is recorded.
-  assert.deepEqual((await files.list(context)).toSorted(), Object.values(FILES).flat().toSorted());
+  assert.deepEqual((await files.list(context)).map(file => file.path).toSorted(), Object.values(FILES).flat().toSorted());
   for (const server of servers) {
     assert.deepEqual(await calls(server).overview(), { markdown: `## Topic\n\n${server.info.name}\n` });
     assert.equal((await calls(server).read({ heading: 'Topic' })).markdown, `### Part\n\n${server.info.name}`);
@@ -633,7 +635,7 @@ test('the hierarchy page nests children, shows published metadata and escapes it
 
 test('the app answers MCP messages on its hub channel, and only the hierarchy page at its address', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'gateway-root-'));
-  const root = await serve({
+  const root = await startTestRoot({
     projects: ['.'], port: 0, identity: { user: 'alice', email: 'alice@example.test' },
     dataDir, clear: true, freshInstances: true, gracePeriod: 1000,
   });

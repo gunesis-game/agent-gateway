@@ -6,8 +6,8 @@ importers:
   .:
     configDependencies:
       '@gunesis-game/pnpm-plugin-cf-infra':
-        specifier: 0.13.0
-        version: 0.13.0
+        specifier: 0.14.1
+        version: 0.14.1
     packageManagerDependencies:
       pnpm:
         specifier: 12.27.0
@@ -15,8 +15,8 @@ importers:
 
 packages:
 
-  '@gunesis-game/pnpm-plugin-cf-infra@0.13.0':
-    resolution: {integrity: sha512-MWen7Vg2adphv68Os38muukOuJQiWea0WnuA7HbZvWv3jcJbLzCyzrLg/XcD2mwH8Nq044CjP9kZkKmEGxmdig==, tarball: https://npm.pkg.github.com/download/@gunesis-game/pnpm-plugin-cf-infra/0.13.0/ed24bbb4a0a48dc543c1ead467653e1f5ab26e5e}
+  '@gunesis-game/pnpm-plugin-cf-infra@0.14.1':
+    resolution: {integrity: sha512-skdEMziaz9LLa76uyb/Sa07+eCBSJaSOt2RueEm5586XGreARqT+ThSuzcWXJFmk2LomflraH4pam4yUdPodeA==, tarball: https://npm.pkg.github.com/download/@gunesis-game/pnpm-plugin-cf-infra/0.14.1/c1da5a47ff9e2a68052b5004575e9fa152708367}
 
   '@pnpm/exe.android-arm64@12.27.0':
     resolution: {integrity: sha512-CTP1f+C7E1IENiB6hE7J4SHlGd/6dVXrHh3QdIeEqjv6AbDkeMaRyo0sgKv1eTRfz2aMrwAJEKQby9O+Lh7wYg==}
@@ -113,7 +113,7 @@ packages:
 
 snapshots:
 
-  '@gunesis-game/pnpm-plugin-cf-infra@0.13.0': {}
+  '@gunesis-game/pnpm-plugin-cf-infra@0.14.1': {}
 
   '@pnpm/exe.android-arm64@12.27.0':
     optional: true
@@ -189,7 +189,7 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-pnpmfileChecksum: sha256-9xxdtLYHPiMFd961GrTvaVgkh8r+f1agzjrkhH7p8JE=
+pnpmfileChecksum: sha256-MABk6cvJvjYzeRIQkwSIwg29Z7Y+zZC1zArVDOaIW2I=
 
 importers:
 

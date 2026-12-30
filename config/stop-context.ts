@@ -4,7 +4,7 @@ import type { Logger } from './logger.ts';
 
 /**
  * What `Bootstrap.beforeStop` gets. The root makes it, as it makes a `Context`, but it belongs to no request or
- * message. `UserFiles`, `FileShare`, `StateProducer` and `StateConsumer` accept it while the stop lasts: until
+ * message. `UserFiles`, `SharedUserFiles`, `StateProducer` and `StateConsumer` accept it while the stop lasts: until
  * `beforeStop` has settled or the grace period is over, whichever comes first. After that their members throw an error for it.
  * Later versions can add properties. That is not a breaking change, so an app must not depend on there being no others.
  */
