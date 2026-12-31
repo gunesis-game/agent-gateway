@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startTestRoot } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
 import { HierarchyPage } from '../src/hierarchy-page.ts';
+import { HtmlText } from '../src/html-text.ts';
 import { JsonMessage } from '../src/json-message.ts';
 import { MarkdownSections } from '../src/markdown-sections.ts';
 import { McpGateway } from '../src/mcp-gateway.ts';
@@ -18,6 +19,7 @@ import { McpServerTree } from '../src/mcp-server-tree.ts';
 import { ProjectSteeringAnalysis } from '../src/mcp-servers/project-steering-analysis/server.ts';
 import type { JsonObject, McpServer, RpcResponse, Tool } from '../src/mcp-types.ts';
 import type { StandardTools } from '../src/standard-tools.ts';
+import { ToolError } from '../src/tool-error.ts';
 
 const context = { identity: { user: 'alice' } } as Context;
 function userFiles(): UserFiles {
@@ -624,19 +626,40 @@ test('planned stop drains in-flight startup reads for every server', async t => 
   assert.deepEqual(await readdir(path), []);
 });
 
-test('the hierarchy page nests children, shows published metadata and escapes it', async () => {
-  const server = (name: string, description: string) => ({ info: { name, version: '1.0.0', description }, instructions: `Use ${name}.`, tools: [] });
-  const leaf = new McpNode(server('leaf', '<script>alert("x")</script>'));
-  const root = new McpNode(server('root', 'Root'), [new McpNode(server('branch', 'Branch'), [leaf])]);
-  const html = await new HierarchyPage(root, []).response().text();
-  assert(!html.includes('<script>'));
+test('the page shows each overview in tree order, keeps text safe and survives a failed one', async () => {
+  const server = (name: string, description: string, read: () => Promise<string>) =>
+    ({ info: { name, version: '1.0.0', description }, instructions: `Use ${name}.`, tools: [], overview: { read } });
+  const leaf = new McpNode(server('leaf', '<script>alert("x")</script>', async () => ''));
+  const hidden = new McpNode(server('hidden', 'Hidden', async () => { throw new Error('private detail'); }));
+  const told = new McpNode(server('told', 'Told', async () => { throw new ToolError('Storage is full.'); }));
+  const branch = new McpNode(server('branch', 'Branch', async () => '## What "it" is\n\nUses `a<b>` & **more**.\n\n## <img src=x>\n\n<img src=x>\n'), [leaf]);
+  const root = new McpNode({ info: { name: 'root', version: '1.0.0', description: 'Root' }, tools: [] }, [branch, hidden, told]);
+  const html = await (await new HierarchyPage(root, [], new HtmlText()).response(context)).text();
+  assert(!/<script|<img|private detail/.test(html));
   assert(html.includes('&#60;script&#62;'));
-  assert.match(html, /<h2>root<\/h2>[^]*<ul><li>[^]*<h2>branch<\/h2>[^]*<ul><li>[^]*<h2>leaf<\/h2>[^]*<\/li><\/ul><\/li><\/ul>/);
+  assert.match(html, /<a href="#branch">[^]*?<ul><li><a href="#branch\/leaf">/);
+  assert.match(html, /<article id="branch">[^]*<article id="branch\/leaf">[^]*In the context of <a href="#branch">[^]*Nothing has been recorded yet\.[^]*<article id="hidden">[^]*This overview could not be read\.[^]*<article id="told">[^]*Storage is full\./);
+  assert(html.includes('<section id="branch/What%20%22it%22%20is">'));
+  assert(html.includes('<p>Uses <code>a&#60;b&#62;</code> &#38; <strong>more</strong>.</p>'));
   // The published instructions include the guidance that the gateway adds for servers with children.
   assert.equal(html.split('assess the potential downstream impact.').length - 1, 2);
 });
 
-test('the app answers MCP messages on its hub channel, and only the hierarchy page at its address', async t => {
+test('inline Markdown becomes HTML, and nothing else does', () => {
+  const text = new HtmlText();
+  for (const [markdown, html] of [
+    ['`*a*` and ``b`c``', '<code>*a*</code> and <code>b`c</code>'],
+    ['**bold `code`** *it* _it_', '<strong>bold <code>code</code></strong> <em>it</em> <em>it</em>'],
+    ['snake_case_name, 2 * 3 * 4, C++', 'snake_case_name, 2 * 3 * 4, C++'],
+    ['[Docs](https://a.test/x_(y)?a=1&b=2)', '<a href="https://a.test/x_(y)?a=1&#38;b=2" rel="noreferrer">Docs</a>'],
+    ['See https://a.test/b.', 'See <a href="https://a.test/b" rel="noreferrer">https://a.test/b</a>.'],
+    ['[x](javascript:alert(1))', '[x](javascript:alert(1))'],
+    ['[x](https://a.test/"onclick="y)', '<a href="https://a.test/&#34;onclick=&#34;y" rel="noreferrer">x</a>'],
+    ['\\*plain\\*', '*plain*'],
+  ]) assert.equal(text.markdown(markdown), html);
+});
+
+test('the app answers MCP messages on its hub channel, and only the page at its address', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'gateway-root-'));
   const root = await startTestRoot({
     projects: ['.'], port: 0, identity: { user: 'alice', email: 'alice@example.test' },
@@ -742,7 +765,8 @@ test('the app answers MCP messages on its hub channel, and only the hierarchy pa
   const positions = [steeringServer, researchServer, analysisServer, designServer]
     .map(server => html.indexOf(`<h2>${server.info.title}</h2>`));
   assert(positions.every((position, index) => position > (positions[index - 1] ?? 0)));
-  assert.equal(html.split('<h2>').length - 1, 5);
+  assert.equal(html.split('<h2>').length - 1, 4);
+  assert.match(html, /<h3>Decisions<a [^>]+>#<\/a><\/h3>\s*<div><p>What was decided\.<\/p>/);
   for (const name of ['discover', 'invoke', ...TOOLS]) assert(html.includes(`<code>${name}</code>`));
   assert.equal((await fetch(new URL('/', root.origin), { method: 'POST', body: rpc('tools/list') })).status, 404);
   assert.equal((await fetch(new URL('/agent-gateway/', root.origin))).status, 404);

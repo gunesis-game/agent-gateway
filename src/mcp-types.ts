@@ -42,6 +42,8 @@ export type McpServer = {
   /** MCP `instructions`: guidance for using this server's tools. */
   readonly instructions?: string;
   readonly tools: readonly LocalTool[];
+  /** The recorded overview, which people read on the gateway's page. The gateway root has none. */
+  readonly overview?: { read(request: Context): Promise<string> };
   /** Guidance returned with the list of this server's tools. */
   readonly toolGuidance?: string;
   /** Adds context that this server's descendants receive. */

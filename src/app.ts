@@ -7,6 +7,7 @@ import type { GatewayMessages } from './gateway-messages.ts';
 import { CurateOverviewTool } from './curate-overview-tool.ts';
 import { CurateSectionTool } from './curate-section-tool.ts';
 import { HierarchyPage } from './hierarchy-page.ts';
+import { HtmlText } from './html-text.ts';
 import { JsonMessage } from './json-message.ts';
 import { MarkdownStorage } from './markdown-storage.ts';
 import { McpGateway } from './mcp-gateway.ts';
@@ -42,7 +43,7 @@ const ROOT = {
 
 /**
  * MCP over the 'agent-gateway' hub channel: each message is one JSON-RPC request, and the answer its response.
- * The app's own address serves people a page of the server hierarchy.
+ * The app's own address serves people a page of the servers and their overviews.
  * The composition root: it creates every service and wires each MCP server to its parent.
  */
 export class App implements HubChannel<'agent-gateway'> {
@@ -76,7 +77,7 @@ export class App implements HubChannel<'agent-gateway'> {
     this.servers = [steering, research, analysis, design];
     const tree = new McpServerTree().build(ROOT, this.servers);
     this.#gateway = new McpGateway(tree);
-    this.#page = new HierarchyPage(tree, this.#gateway.tools);
+    this.#page = new HierarchyPage(tree, this.#gateway.tools, new HtmlText());
   }
 
   async handle(context: Context): Promise<Response> {
@@ -105,7 +106,7 @@ export class App implements HubChannel<'agent-gateway'> {
     // The channel is the only way in for MCP: the app's own address serves only the page.
     if (state === undefined) {
       const { method, url } = context.request;
-      return method === 'GET' && new URL(url).pathname === '/' ? this.#page.response() : new Response(null, { status: 404 });
+      return method === 'GET' && new URL(url).pathname === '/' ? this.#page.response(context) : new Response(null, { status: 404 });
     }
     const message = this.#json.parse(state);
     if (message.status === 'too_large') return Response.json(this.#gateway.error(null, -32600, 'Message too large'));
