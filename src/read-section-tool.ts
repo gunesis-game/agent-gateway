@@ -32,10 +32,16 @@ export class ReadSectionTool extends MarkdownTool {
 
   override async execute(args: JsonObject, _context: JsonObject, request: Context): Promise<JsonObject> {
     const heading = this.title(this.strings(args).heading);
-    const summary = await this.summary(request, heading);
-    const markdown = new MarkdownSections(await this.#detail.latest(request), 2).read(heading) ?? '';
+    const { summary, markdown } = await this.read(heading, request);
     const section = new MarkdownSections(markdown, 3);
     const subheadings = section.titles.map(subheading => ({ subheading, version: this.#version.of(section.read(subheading)!) }));
     return { heading, summary, markdown, version: this.#version.of(summary, markdown), subheadings };
+  }
+
+  /** The summary and detail of a section that must exist. */
+  async read(heading: string, request: Context): Promise<{ summary: string; markdown: string }> {
+    const summary = await this.summary(request, heading);
+    const markdown = new MarkdownSections(await this.#detail.latest(request), 2).read(heading) ?? '';
+    return { summary, markdown };
   }
 }

@@ -7,8 +7,10 @@ import type { GatewayMessages } from './gateway-messages.ts';
 import { CurateOverviewTool } from './curate-overview-tool.ts';
 import { CurateSectionTool } from './curate-section-tool.ts';
 import { HierarchyPage } from './hierarchy-page.ts';
+import { HtmlDocument } from './html-document.ts';
 import { HtmlText } from './html-text.ts';
 import { JsonMessage } from './json-message.ts';
+import { MarkdownHtml } from './markdown-html.ts';
 import { MarkdownStorage } from './markdown-storage.ts';
 import { McpGateway } from './mcp-gateway.ts';
 import type { McpServerContract } from './mcp-server-contract.ts';
@@ -16,6 +18,7 @@ import { McpServerTree } from './mcp-server-tree.ts';
 import { OverviewTool } from './overview-tool.ts';
 import { ReadSectionTool } from './read-section-tool.ts';
 import { RemoveSectionTool } from './remove-section-tool.ts';
+import { SectionPage } from './section-page.ts';
 import { SectionVersion } from './section-version.ts';
 import type { StandardTools } from './standard-tools.ts';
 import { ProjectSteering } from './mcp-servers/project-steering/server.ts';
@@ -43,13 +46,14 @@ const ROOT = {
 
 /**
  * MCP over the 'agent-gateway' hub channel: each message is one JSON-RPC request, and the answer its response.
- * The app's own address serves people a page of the servers and their overviews.
+ * The app's own address serves people a page of the servers and their overviews, and one for each section.
  * The composition root: it creates every service and wires each MCP server to its parent.
  */
 export class App implements HubChannel<'agent-gateway'> {
   readonly servers: readonly McpServerContract[];
   readonly #gateway: McpGateway;
-  readonly #page: HierarchyPage;
+  readonly #hierarchyPage: HierarchyPage;
+  readonly #sectionPage: SectionPage;
   readonly #messages: GatewayMessages;
   readonly #json = new JsonMessage();
   readonly #active = new Set<Promise<Response>>();
@@ -77,7 +81,10 @@ export class App implements HubChannel<'agent-gateway'> {
     this.servers = [steering, research, analysis, design];
     const tree = new McpServerTree().build(ROOT, this.servers);
     this.#gateway = new McpGateway(tree);
-    this.#page = new HierarchyPage(tree, this.#gateway.tools, new HtmlText());
+    const text = new HtmlText();
+    const document = new HtmlDocument(text);
+    this.#hierarchyPage = new HierarchyPage(tree, this.#gateway.tools, text, document);
+    this.#sectionPage = new SectionPage(tree, text, new MarkdownHtml(text), document);
   }
 
   async handle(context: Context): Promise<Response> {
@@ -103,10 +110,14 @@ export class App implements HubChannel<'agent-gateway'> {
 
   async #respond(context: Context): Promise<Response> {
     const state = await this.#messages.consume(context);
-    // The channel is the only way in for MCP: the app's own address serves only the page.
+    // The channel is the only way in for MCP: the app's own address serves only the pages.
     if (state === undefined) {
       const { method, url } = context.request;
-      return method === 'GET' && new URL(url).pathname === '/' ? this.#page.response(context) : new Response(null, { status: 404 });
+      const { pathname, searchParams } = new URL(url);
+      if (method !== 'GET' || pathname !== '/') return new Response(null, { status: 404 });
+      const section = searchParams.get('section');
+      return section === null ? this.#hierarchyPage.response(context)
+        : this.#sectionPage.response(searchParams.get('server') ?? '', section, context);
     }
     const message = this.#json.parse(state);
     if (message.status === 'too_large') return Response.json(this.#gateway.error(null, -32600, 'Message too large'));

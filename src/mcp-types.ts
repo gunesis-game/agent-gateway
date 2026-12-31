@@ -44,6 +44,8 @@ export type McpServer = {
   readonly tools: readonly LocalTool[];
   /** The recorded overview, which people read on the gateway's page. The gateway root has none. */
   readonly overview?: { read(request: Context): Promise<string> };
+  /** The summary and detail recorded under one heading of the overview, for the same page. */
+  readonly section?: { read(heading: string, request: Context): Promise<{ summary: string; markdown: string }> };
   /** Guidance returned with the list of this server's tools. */
   readonly toolGuidance?: string;
   /** Adds context that this server's descendants receive. */

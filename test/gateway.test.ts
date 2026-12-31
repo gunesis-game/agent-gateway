@@ -9,8 +9,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startTestRoot } from '../node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/pnpmfile.mjs';
 import { HierarchyPage } from '../src/hierarchy-page.ts';
+import { HtmlDocument } from '../src/html-document.ts';
 import { HtmlText } from '../src/html-text.ts';
 import { JsonMessage } from '../src/json-message.ts';
+import { MarkdownHtml } from '../src/markdown-html.ts';
 import { MarkdownSections } from '../src/markdown-sections.ts';
 import { McpGateway } from '../src/mcp-gateway.ts';
 import { McpNode } from '../src/mcp-node.ts';
@@ -19,6 +21,7 @@ import { McpServerTree } from '../src/mcp-server-tree.ts';
 import { ProjectSteeringAnalysis } from '../src/mcp-servers/project-steering-analysis/server.ts';
 import type { JsonObject, McpServer, RpcResponse, Tool } from '../src/mcp-types.ts';
 import type { StandardTools } from '../src/standard-tools.ts';
+import { SectionPage } from '../src/section-page.ts';
 import { ToolError } from '../src/tool-error.ts';
 
 const context = { identity: { user: 'alice' } } as Context;
@@ -634,12 +637,14 @@ test('the page shows each overview in tree order, keeps text safe and survives a
   const told = new McpNode(server('told', 'Told', async () => { throw new ToolError('Storage is full.'); }));
   const branch = new McpNode(server('branch', 'Branch', async () => '## What "it" is\n\nUses `a<b>` & **more**.\n\n## <img src=x>\n\n<img src=x>\n'), [leaf]);
   const root = new McpNode({ info: { name: 'root', version: '1.0.0', description: 'Root' }, tools: [] }, [branch, hidden, told]);
-  const html = await (await new HierarchyPage(root, [], new HtmlText()).response(context)).text();
+  const text = new HtmlText();
+  const html = await (await new HierarchyPage(root, [], text, new HtmlDocument(text)).response(context)).text();
   assert(!/<script|<img|private detail/.test(html));
   assert(html.includes('&#60;script&#62;'));
   assert.match(html, /<a href="#branch">[^]*?<ul><li><a href="#branch\/leaf">/);
   assert.match(html, /<article id="branch">[^]*<article id="branch\/leaf">[^]*In the context of <a href="#branch">[^]*Nothing has been recorded yet\.[^]*<article id="hidden">[^]*This overview could not be read\.[^]*<article id="told">[^]*Storage is full\./);
   assert(html.includes('<section id="branch/What%20%22it%22%20is">'));
+  assert(html.includes('<h3><a href="?server=branch&#38;section=What+%22it%22+is">What &#34;it&#34; is</a>'));
   assert(html.includes('<p>Uses <code>a&#60;b&#62;</code> &#38; <strong>more</strong>.</p>'));
   // The published instructions include the guidance that the gateway adds for servers with children.
   assert.equal(html.split('assess the potential downstream impact.').length - 1, 2);
@@ -657,6 +662,70 @@ test('inline Markdown becomes HTML, and nothing else does', () => {
     ['[x](https://a.test/"onclick="y)', '<a href="https://a.test/&#34;onclick=&#34;y" rel="noreferrer">x</a>'],
     ['\\*plain\\*', '*plain*'],
   ]) assert.equal(text.markdown(markdown), html);
+  // A link cannot hold another one.
+  assert.equal(text.label('**[Docs](https://a.test/)** at https://b.test/'), '<strong>Docs</strong> at https://b.test/');
+});
+
+test('a section has a page with its detail, its headings and the sections around it', async () => {
+  const text = new HtmlText();
+  const sections: Record<string, () => string> = {
+    'First & <b>': () => '### One\n\n<script>alert(1)</script>\n\n#### Two\n\nText',
+    Empty: () => '',
+    Full: () => { throw new ToolError('Storage is full.'); },
+    Broken: () => { throw new Error('private detail'); },
+  };
+  const child = new McpNode({
+    info: { name: 'child', title: 'Child', version: '1.0.0', description: 'Child' }, tools: [],
+    overview: { read: async () => Object.keys(sections).map(heading => `## ${heading}\n\nSummary\n`).join('\n') },
+    section: { read: async heading => ({ summary: 'A **summary**.', markdown: sections[heading]() }) },
+  });
+  const parent = new McpNode({ info: { name: 'parent', version: '1.0.0', description: 'Parent' }, tools: [] }, [child]);
+  const root = new McpNode({ info: { name: 'root', version: '1.0.0', description: 'Root' }, tools: [] }, [parent]);
+  const page = new SectionPage(root, text, new MarkdownHtml(text), new HtmlDocument(text));
+  const read = async (server: string, heading: string) => {
+    const response = await page.response(server, heading, context);
+    return { status: response.status, html: await response.text() };
+  };
+  const { status, html } = await read('parent/child', 'First & <b>');
+  assert.equal(status, 200);
+  assert(!/<script|<b>/.test(html));
+  assert(html.includes('<title>First &#38; &#60;b&#62;</title>'));
+  assert(html.includes('<p class="lede">A <strong>summary</strong>.</p>'));
+  assert.match(html, /<a href="\?server=parent%2Fchild&#38;section=First\+%26\+%3Cb%3E" aria-current="page">/);
+  assert.match(html, /On this page<\/h2><ul><li><a href="#One">One<\/a><\/li><li class="deeper"><a href="#Two">/);
+  assert.match(html, /<h2 id="One">[^]*<h3 id="Two">/);
+  assert.match(html, /class="next" href="[^"]*section=Empty"/);
+  assert(!html.includes('class="previous"'));
+  assert.match((await read('parent/child', 'Empty')).html, /No detail has been recorded yet\./);
+  assert.match((await read('parent/child', 'Full')).html, /Storage is full\./);
+  const broken = (await read('parent/child', 'Broken')).html;
+  assert(broken.includes('This section could not be read.') && !broken.includes('private detail'));
+  for (const unknown of ['child', '', 'parent/child/']) assert.equal((await read(unknown, 'Empty')).status, 404);
+});
+
+test('the Markdown of a section becomes headings, lists, tables, quotes and code', () => {
+  const markdown = new MarkdownHtml(new HtmlText());
+  const flat = (source: string) => markdown.render(source).html.replaceAll('\n', '').replaceAll(' tabindex="0"', '');
+  for (const [source, html] of [
+    ['one\ntwo  \nthree\n\nfour', '<p>onetwo<br>three</p><p>four</p>'],
+    ['- a\n- b\n  - c\n  - d\n- e', '<ul><li>a</li><li>b<ul><li>c</li><li>d</li></ul></li><li>e</li></ul>'],
+    ['1. a\n   - b\n2. c\n\ntext', '<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol><p>text</p>'],
+    ['3. a\nwrapped', '<ol start="3"><li>awrapped</li></ol>'],
+    ['- a\n\n- b', '<ul><li><p>a</p></li><li><p>b</p></li></ul>'],
+    ['Text:\n- a\n1990. was a year', '<p>Text:</p><ul><li>a</li></ul><ol start="1990"><li>was a year</li></ol>'],
+    ['In\n1990. A year', '<p>In1990. A year</p>'],
+    ['|a|b|\n|:-:|--:|\n|`x\\|y`|\n\nafter', '<div class="table"><table><thead><tr><th class="center">a</th><th class="right">b</th></tr></thead>'
+      + '<tbody><tr><td class="center"><code>x|y</code></td><td class="right"></td></tr></tbody></table></div><p>after</p>'],
+    ['a | b\nnot a table', '<p>a | bnot a table</p>'],
+    ['> a\n> - b', '<blockquote><p>a</p><ul><li>b</li></ul></blockquote>'],
+    ['```cpp\n# <x>\n- y\n```\nafter', '<pre><code># &#60;x&#62;- y</code></pre><p>after</p>'],
+    ['a\n\n---\n\n<img src=x>', '<p>a</p><hr><p>&#60;img src=x&#62;</p>'],
+  ]) assert.equal(flat(source), html);
+  assert.deepEqual(markdown.render('### Same `x`\n#### Same `x`').headings,
+    [{ id: 'Same%20%60x%60', level: 3, text: 'Same `x`' }, { id: 'Same%20%60x%60-2', level: 4, text: 'Same `x`' }]);
+  // Nesting has an end, so that no text can exhaust the stack.
+  assert(markdown.render('>'.repeat(40_000)).html.length < 300_000);
+  assert(markdown.render('- '.repeat(20_000) + 'a').html.length < 300_000);
 });
 
 test('the app answers MCP messages on its hub channel, and only the page at its address', async t => {
@@ -748,8 +817,8 @@ test('the app answers MCP messages on its hub channel, and only the page at its 
   const designRef = designs[0]._meta[REF];
   assert.equal((await call('discover', { parent: researchRef, child: designRef })).isError, true);
   // Design has no children, so its edits have no downstream impact to assess.
-  const [, , designCurator] = await toolsOf({ parent: analysisRef, child: designRef });
-  const designUpdate = await invoke(designCurator, { heading: 'Decisions', summary: 'What was decided.' });
+  const designTools = await toolsOf({ parent: analysisRef, child: designRef });
+  const designUpdate = await invoke(designTools[2], { heading: 'Decisions', summary: 'What was decided.' });
   assert.deepEqual(designUpdate.structuredContent, { heading: 'Decisions', created: true, headings: ['Decisions'] });
 
   const unsupported = await send(rpc('tools/list', {}, { ...META, 'io.modelcontextprotocol/protocolVersion': '2020-01-01' }));
@@ -766,7 +835,12 @@ test('the app answers MCP messages on its hub channel, and only the page at its 
     .map(server => html.indexOf(`<h2>${server.info.title}</h2>`));
   assert(positions.every((position, index) => position > (positions[index - 1] ?? 0)));
   assert.equal(html.split('<h2>').length - 1, 4);
-  assert.match(html, /<h3>Decisions<a [^>]+>#<\/a><\/h3>\s*<div><p>What was decided\.<\/p>/);
+  assert.match(html, /<h3><a [^>]+>Decisions<\/a><a [^>]+>#<\/a><\/h3>\s*<div><p>What was decided\.<\/p>/);
+  await invoke(designTools[3], { heading: 'Decisions', subheading: 'First', markdown: '- **Done**' });
+  const link = /<h3><a href="([^"]+)">Decisions/.exec(html)![1].replaceAll('&#38;', '&');
+  const section = await fetch(new URL(link, root.origin));
+  assert.equal(section.status, 200);
+  assert.match(await section.text(), /<h1>Decisions<\/h1>[^]*What was decided\.[^]*<h2 id="First">[^]*<li><strong>Done<\/strong><\/li>/);
   for (const name of ['discover', 'invoke', ...TOOLS]) assert(html.includes(`<code>${name}</code>`));
   assert.equal((await fetch(new URL('/', root.origin), { method: 'POST', body: rpc('tools/list') })).status, 404);
   assert.equal((await fetch(new URL('/agent-gateway/', root.origin))).status, 404);

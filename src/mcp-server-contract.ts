@@ -1,5 +1,6 @@
 import type { Implementation, LocalTool, McpServer, ServerMetadata } from './mcp-types.ts';
 import type { OverviewTool } from './overview-tool.ts';
+import type { ReadSectionTool } from './read-section-tool.ts';
 import type { StandardTools } from './standard-tools.ts';
 
 // The parent metadata a server's text may refer to, as {parent.<field>}.
@@ -27,6 +28,10 @@ export abstract class McpServerContract implements McpServer {
 
   get overview(): OverviewTool {
     return this.#standard.overview;
+  }
+
+  get section(): ReadSectionTool {
+    return this.#standard.readSection;
   }
 
   /** The published MCP `Implementation`, with parent placeholders filled. */

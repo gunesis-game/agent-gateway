@@ -6,7 +6,12 @@ A TypeScript MCP application implementing progressive server-side discovery, und
 
 The gateway is the only MCP server. It speaks stateless MCP `2026-07-28` over the contract's `agent-gateway` hub channel, and nowhere else. Other apps send to it with a `StateProducer<'agent-gateway'>`, and programs a user has signed in to through the root. Each message is one JSON-RPC request as UTF-8 JSON, at most 256 KiB, and the answer is its JSON-RPC response. The sender's `identity`, verified by the root, is the user; `senderApp` is never trusted.
 
-The app's own address, `/`, serves people a read-only page with the overview recorded on each server, in the order of the hierarchy, and, closed until opened, the metadata and tools that agents discover. `HierarchyPage` in `src/hierarchy-page.ts` renders it from the same tree, so an added server appears without further work. The overviews come from the same cache as the `overview` tool; one that cannot be read shows why in its place, without hiding the others. `HtmlText` in `src/html-text.ts` renders the inline Markdown that a summary can hold: code, bold, italics and `http` or `https` links. Anything else, HTML included, is shown as text. The detail of sections is not on the page. Every other address answers 404.
+The app's own address, `/`, serves people read-only pages:
+
+- The overview page shows the overview recorded on each server, in the order of the hierarchy, and, closed until opened, the metadata and tools that agents discover. `HierarchyPage` in `src/hierarchy-page.ts` renders it from the same tree, so an added server appears without further work. The overviews come from the same cache as the `overview` tool; one that cannot be read shows why in its place, without hiding the others.
+- Each section links to a page of its own, `/?server=<reference>&section=<heading>`, with its summary and all its detail, a list of its headings, and links to the server's other sections. `SectionPage` in `src/section-page.ts` renders it. The section is read from UserFiles each time, as `read_section` does, and the list of other sections comes from the overview cache.
+
+`MarkdownHtml` in `src/markdown-html.ts` renders the detail: headings, paragraphs, lists, tables, quotes, code blocks and rules. `HtmlText` in `src/html-text.ts` renders the Markdown within a line: code, bold, italics and `http` or `https` links. Anything else, HTML and images included, is shown as text. `HtmlDocument` in `src/html-document.ts` holds the style and the headers, which allow no scripts. Every other address answers 404.
 
 Its `tools/list` always returns two tools:
 
