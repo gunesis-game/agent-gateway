@@ -51,6 +51,6 @@ The gateway has the following server hierarchy:
 
 ## Development
 
-Run `pnpm install` and `pnpm test` using the contract-required toolchain. The tests use Node's native test runner and native TypeScript stripping.
+Run `pnpm install`, which also installs the Node.js version the contract requires, and then `pnpm test`. The tests use Node's native test runner and native TypeScript stripping. To try the gateway in a browser before it is published, run `pnpm test-root`, or `pnpm test-root:watch` to restart it after every change.
 
 The [Deliver](.github/workflows/deliver.yml) workflow installs with the contract check, tests and packs the package on every push to `main`. Run it by hand with `publish` ticked to publish that tested package to GitHub Packages; the version in `package.json` must be new.

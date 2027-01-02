@@ -3,11 +3,13 @@
   "version": "0.7.8",
   "description": "Hierarchical MCP gateway",
   "scripts": {
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "test-root": "node node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/test-root.mjs",
+    "test-root:watch": "node --watch node_modules/.pnpm-config/@gunesis-game/pnpm-plugin-cf-infra/test-root.mjs"
   },
   "cfInfra": {
     "pathUrl": "https://app.invalid/",
-    "contract": "0.14.1"
+    "contract": "0.15.0"
   },
   "type": "module",
   "engines": {
@@ -24,5 +26,12 @@
   "files": [
     "src",
     "config"
-  ]
+  ],
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.15.0",
+      "onFail": "download"
+    }
+  }
 }
