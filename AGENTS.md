@@ -8,6 +8,10 @@ This project is an app under the [cf-infra-app](https://github.com/gunesis-game/
 
 - The contract plugin applies and checks the contract on every pnpm command. Commit everything it writes, and never edit `config/` or the settings it manages.
 - A problem in the contract is fixed in cf-infra-app, never worked around here.
+- **Upgrade the contract only with pnpm:** `pnpm add --config "@gunesis-game/pnpm-plugin-cf-infra@<version>"`, then `pnpm install`. Commit what they write.
+- **Never bypass pnpm.** Never write or script changes to `pnpm-lock.yaml` or the plugin version in `pnpm-workspace.yaml`, call the plugin's hooks yourself, or install a plugin you built or unpacked yourself. Matching checksums, a passing CI run or an earlier upgrade done that way do not permit it.
+- **If a pnpm command fails, stop.** This includes a missing sign-in to GitHub Packages (401) and a blocked download. Undo what the attempt changed, report the command and its error, and ask the operator. Continue another way only if the operator approves that exact exception; it does not carry over to later work.
+- **Report every deviation before asking for approval** to push or release, in the same message.
 
 ## Session start (Claude)
 
